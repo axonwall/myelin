@@ -41,6 +41,12 @@ func run(args []string) error {
 		return runApply(args[1:])
 	case "boot-plan":
 		return runBootPlan(args[1:])
+	case "stage":
+		return runStage(args[1:])
+	case "commit":
+		return runCommit(args[1:])
+	case "rollback":
+		return runRollback(args[1:])
 	case "update":
 		return runUpdate(args[1:])
 	default:
@@ -164,6 +170,72 @@ func runBootPlan(args []string) error {
 		return err
 	}
 	return printJSON(lifecycle.ClassifyTransition(*state, *upd))
+}
+
+func runStage(args []string) error {
+	flags, err := parseFlags(args, map[string]bool{
+		"--state-file": true, "--manifest": true, "--artifact-file": true,
+		"--target": true, "--sig": true, "--pubkey": true,
+	})
+	if err != nil {
+		return err
+	}
+	m, err := manifest.LoadManifest(flags["--manifest"])
+	if err != nil {
+		return err
+	}
+	rec, err := lifecycle.LoadStateRecord(flags["--state-file"])
+	if err != nil {
+		return err
+	}
+	mgr := lifecycle.DefaultManager()
+	target := flags["--target"]
+	if target == "" {
+		target = "standby"
+	}
+	if err := mgr.StageUpdate(rec, m.Artifacts[0], target, flags["--artifact-file"], flags["--sig"], flags["--pubkey"]); err != nil {
+		return err
+	}
+	if err := lifecycle.SaveStateRecord(flags["--state-file"], rec); err != nil {
+		return err
+	}
+	return printJSON(rec)
+}
+
+func runCommit(args []string) error {
+	flags, err := parseFlags(args, map[string]bool{"--state-file": true})
+	if err != nil {
+		return err
+	}
+	rec, err := lifecycle.LoadStateRecord(flags["--state-file"])
+	if err != nil {
+		return err
+	}
+	if err := lifecycle.DefaultManager().Commit(rec); err != nil {
+		return err
+	}
+	if err := lifecycle.SaveStateRecord(flags["--state-file"], rec); err != nil {
+		return err
+	}
+	return printJSON(rec)
+}
+
+func runRollback(args []string) error {
+	flags, err := parseFlags(args, map[string]bool{"--state-file": true, "--previous": true})
+	if err != nil {
+		return err
+	}
+	rec, err := lifecycle.LoadStateRecord(flags["--state-file"])
+	if err != nil {
+		return err
+	}
+	if err := lifecycle.DefaultManager().Rollback(rec, flags["--previous"]); err != nil {
+		return err
+	}
+	if err := lifecycle.SaveStateRecord(flags["--state-file"], rec); err != nil {
+		return err
+	}
+	return printJSON(rec)
 }
 
 func runUpdate(args []string) error {
