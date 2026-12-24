@@ -12,6 +12,7 @@ import (
 	"github.com/axonwall/myelin/pkg/manifest"
 	"github.com/axonwall/myelin/pkg/plan"
 	"github.com/axonwall/myelin/pkg/probe"
+	"github.com/axonwall/myelin/pkg/tui"
 )
 
 const version = "0.1.0"
@@ -39,6 +40,8 @@ func run(args []string) error {
 		return runPlan(args[1:])
 	case "apply":
 		return runApply(args[1:])
+	case "tui":
+		return runTUI(args[1:])
 	case "boot-plan":
 		return runBootPlan(args[1:])
 	case "stage":
@@ -149,6 +152,39 @@ func runApply(args []string) error {
 		DryRun:        flags["--dry-run"] == "true",
 		JSONEvents:    flags["--json"] == "true",
 	})
+}
+
+func runTUI(args []string) error {
+	flags, err := parseFlags(args, map[string]bool{
+		"--manifest": true, "--config": true, "--probe-fixture": true, "--non-interactive": false,
+	})
+	if err != nil {
+		return err
+	}
+	m, err := manifest.LoadManifest(flags["--manifest"])
+	if err != nil {
+		return err
+	}
+	fix, err := probe.LoadFixture(flags["--probe-fixture"])
+	if err != nil {
+		return manifest.NewExitError(manifest.ExitValidation, "Validation error: load probe fixture: %v", err)
+	}
+	var p *manifest.InstallPlan
+	if flags["--config"] != "" {
+		p, err = manifest.LoadInstallPlan(flags["--config"])
+		if err != nil {
+			return err
+		}
+	}
+	st, err := tui.NewEditorState(m, p, fix)
+	if err != nil {
+		return err
+	}
+	if flags["--non-interactive"] == "true" {
+		fmt.Print(st.Render())
+		return nil
+	}
+	return tui.RunInteractive(os.Stdin, os.Stdout, st)
 }
 
 func runBootPlan(args []string) error {
