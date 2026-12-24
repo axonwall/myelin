@@ -95,8 +95,20 @@ func Execute(ctx context.Context, opts Options) error {
 		return err
 	}
 
-	emit(opts, 4, "Formatting filesystems")
+	emit(opts, 4, "Formatting filesystems and initializing storage engines")
+	if err := setupRaids(ctx, opts.Runner, opts.ExecutionPlan.StorageGraph); err != nil {
+		return err
+	}
+	if _, err := setupLUKS(ctx, opts.Runner, opts.ExecutionPlan.StorageGraph, opts.Plan); err != nil {
+		return err
+	}
 	if err := formatPartitions(ctx, opts, targetDev); err != nil {
+		return err
+	}
+	if err := setupBtrfs(ctx, opts.Runner, opts.ExecutionPlan.StorageGraph, opts.Manifest, targetDev); err != nil {
+		return err
+	}
+	if err := setupZFS(ctx, opts.Runner, opts.ExecutionPlan.StorageGraph, opts.Manifest); err != nil {
 		return err
 	}
 
