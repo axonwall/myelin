@@ -1,0 +1,27 @@
+apiVersion: myelin.axonwall.io/v1alpha1
+kind: ImageManifest
+metadata:
+  id: axonwall-edge-uki
+  version: 0.28.0
+branding:
+  product: Axonwall
+  labelPrefix: axon
+  stateDirName: axonwall
+  espSubdir: EFI/axonwall
+edition: edge-uki
+osFamily: uki
+bootloader: direct-uki-esp
+installedSizeMB: 128
+minHardware:
+  diskMB: 512
+  ramMB: 256
+  requireUEFI: true
+supportedLayouts: [uki-dual-esp, uki-compact]
+defaultLayout: uki-dual-esp
+artifacts:
+  - id: edge-uki-efi
+    role: uki
+    format: pe-efi
+    uri: https://github.com/axonwall/axonwall/releases/download/v0.28.0/axonwall-edge-sku-vm-virtio.efi
+    sha256: 0000000000000000000000000000000000000000000000000000000000000000
+    requirePeSignature: true

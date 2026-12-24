@@ -1,0 +1,1 @@
+{ "hostRAMMB": 32768, "uefi": true, "disks": [ { "path": "/dev/nvme0n1", "sizeMB": 1048576 } ] }

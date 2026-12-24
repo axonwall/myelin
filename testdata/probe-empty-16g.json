@@ -1,0 +1,1 @@
+{ "hostRAMMB": 2048, "uefi": true, "disks": [ { "path": "/dev/vda", "sizeMB": 16384 } ] }

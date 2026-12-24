@@ -1,0 +1,22 @@
+apiVersion: myelin.axonwall.io/v1alpha1
+kind: ImageManifest
+metadata:
+  id: broken
+  version: 0.1.0
+branding:
+  product: Axonwall
+  labelPrefix: axon
+  stateDirName: axonwall
+  espSubdir: EFI/axonwall
+edition: edge-uki
+osFamily: uki
+bootloader: direct-uki-esp
+installedSizeMB: 128
+minHardware: { diskMB: 512, ramMB: 256, requireUEFI: true }
+supportedLayouts: [uki-dual-esp]
+defaultLayout: uki-dual-esp
+artifacts:
+  - id: edge-uki-efi
+    role: uki
+    format: pe-efi
+    uri: https://example.invalid/axonwall.efi

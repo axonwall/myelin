@@ -1,0 +1,6 @@
+apiVersion: myelin.axonwall.io/v1alpha1
+kind: InstallPlan
+edition: eluvixos
+layout: btrfs-snapper
+wipePolicy: allow-wipe-existing
+disks: { system: [/dev/nvme0n1] }

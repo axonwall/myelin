@@ -1,0 +1,5 @@
+bin/
+*.efi
+*.raw
+*.qcow2
+*.tmp

@@ -1,0 +1,1 @@
+{ "version": "0.28.2", "layout": "zfs-zbm", "activeTarget": "zroot/ROOT/axonwall-0.28.2", "loadedDrivers": ["vfio-pci"] }

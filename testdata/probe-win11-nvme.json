@@ -1,0 +1,16 @@
+{
+  "hostRAMMB": 32768,
+  "uefi": true,
+  "disks": [
+    {
+      "path": "/dev/nvme0n1",
+      "sizeMB": 1048576,
+      "hasTable": true,
+      "summary": "Microsoft Basic Data / NTFS detected",
+      "partitions": [
+        { "number": 1, "path": "/dev/nvme0n1p1", "sizeMB": 260, "partType": "c12a7328-f81f-11d2-ba4b-00a0c93ec93b", "fsType": "vfat" },
+        { "number": 3, "path": "/dev/nvme0n1p3", "sizeMB": 512000, "fsType": "ntfs" }
+      ]
+    }
+  ]
+}

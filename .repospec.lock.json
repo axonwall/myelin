@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "generatedAt": "2026-12-24T21:44:15.803Z",
+  "mode": "code",
+  "specCommitSha": "4aff166af1a4b3bbd69a9f61c8e5a7ec968545a5",
+  "files": {
+    ".specify/memory/constitution.md": {
+      "sha256": "7a63ab40edb83a70fc625de8a769984b8afdfb100115b701fbf9583fe7c3b073",
+      "bytes": 994
+    },
+    "constitution.md": {
+      "sha256": "7a63ab40edb83a70fc625de8a769984b8afdfb100115b701fbf9583fe7c3b073",
+      "bytes": 994
+    },
+    "SPEC.md": {
+      "sha256": "c4c5d0e0684cc98dd262f1714eb8809386afca09a22f51f4a0c9b404b77b5ff9",
+      "bytes": 11930
+    },
+    "specs/001-myelin-manifest/spec.md": {
+      "sha256": "9d2bbc8fd1ee900b4de900147c70e6d72bd72e737f741caae4edb11585f197e9",
+      "bytes": 13387
+    },
+    "specs/002-myelin-partitioner/spec.md": {
+      "sha256": "9edb61c1390aa793b9a96390554d3647dc3cfbb2a52dcd9efb5d11e10d3bc04e",
+      "bytes": 11028
+    },
+    "specs/003-myelin-lifecycle-updates-kexec/spec.md": {
+      "sha256": "52e96e148d2eee25e99b251717513fa6e45116f48f671b65a9f18f43af1a4d86",
+      "bytes": 10373
+    }
+  },
+  "symlinks": {
+    "SPEC.md": ".spec-repo/SPEC.md",
+    "specs": ".spec-repo/specs",
+    ".specify/memory/constitution.md": "../../.spec-repo/constitution.md"
+  }
+}

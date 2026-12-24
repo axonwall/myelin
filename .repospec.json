@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "projectName": "myelin",
+  "strategy": "submodule",
+  "specRepoPath": ".spec-repo",
+  "specRemoteUrl": "https://github.com/axonwall/myelin-spec.git",
+  "codeRepoPath": ".",
+  "speckit": {
+    "enabled": true,
+    "specsLink": "specs",
+    "constitutionLink": ".specify/memory/constitution.md",
+    "rootSpecLink": "SPEC.md",
+    "agentIntegration": "generic"
+  },
+  "lock": {
+    "readOnlyInCodeMode": true,
+    "manifestFile": ".repospec.lock.json"
+  }
+}

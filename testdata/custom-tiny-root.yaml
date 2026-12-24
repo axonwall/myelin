@@ -1,0 +1,12 @@
+apiVersion: myelin.axonwall.io/v1alpha1
+kind: InstallPlan
+edition: eluvixos
+layout: custom
+wipePolicy: allow-wipe-existing
+disks: { system: [/dev/nvme0n1] }
+partitionTable:
+  - path: /dev/nvme0n1
+    tableMode: gpt-new
+    partitions:
+      - { number: 1, action: create, label: ELUVIX_EFI, typeGUID: c12a7328-f81f-11d2-ba4b-00a0c93ec93b, sizeExpr: "fixed:512MiB", fsType: vfat, mountPoint: /boot/efi }
+      - { number: 2, action: create, label: eluvix_root, typeGUID: 0fc63daf-8483-4772-8e79-3d69d8477de4, sizeExpr: "fixed:1024MiB", fsType: ext4, mountPoint: / }

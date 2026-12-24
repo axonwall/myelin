@@ -1,0 +1,1 @@
+{ "hostRAMMB": 32768, "uefi": true, "disks": [ { "path": "/dev/sda", "sizeMB": 512000 }, { "path": "/dev/sdb", "sizeMB": 512000 } ] }

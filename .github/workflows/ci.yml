@@ -1,0 +1,23 @@
+name: CI
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          submodules: recursive
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: '1.26.12'
+      - run: CGO_ENABLED=0 go test ./...
+      - run: CGO_ENABLED=0 go build -trimpath -o bin/myelin ./cmd/myelin
+      - run: ./bin/myelin version
+      - run: ./bin/myelin manifest validate testdata/axonwall-uki.yaml
+      - run: ./bin/myelin manifest validate testdata/axonwall-appliance.yaml
+      - run: ./bin/myelin manifest validate testdata/eluvixos-server.yaml

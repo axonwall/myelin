@@ -1,0 +1,6 @@
+apiVersion: myelin.axonwall.io/v1alpha1
+kind: InstallPlan
+edition: edge-uki
+layout: uki-dual-esp
+wipePolicy: fail-closed
+disks: { system: [/dev/nvme0n1] }

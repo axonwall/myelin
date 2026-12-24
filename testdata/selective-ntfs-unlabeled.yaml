@@ -1,0 +1,13 @@
+apiVersion: myelin.axonwall.io/v1alpha1
+kind: InstallPlan
+edition: eluvixos
+layout: btrfs-snapper
+wipePolicy: selective-partitions
+disks: { system: [/dev/nvme0n1] }
+selective:
+  disk: /dev/nvme0n1
+  espMode: reuse
+  espPartition: /dev/nvme0n1p1
+  targets:
+    - { role: root_a, path: /dev/nvme0n1p3 }
+  confirmationPhrase: "ERASE /dev/nvme0n1p3"

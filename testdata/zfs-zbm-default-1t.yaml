@@ -1,0 +1,6 @@
+apiVersion: myelin.axonwall.io/v1alpha1
+kind: InstallPlan
+edition: axonwall
+layout: zfs-zbm
+wipePolicy: allow-wipe-existing
+disks: { system: [/dev/nvme0n1] }
