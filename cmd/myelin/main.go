@@ -1,11 +1,13 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
 
+	"github.com/axonwall/myelin/pkg/apply"
 	"github.com/axonwall/myelin/pkg/lifecycle"
 	"github.com/axonwall/myelin/pkg/manifest"
 	"github.com/axonwall/myelin/pkg/plan"
@@ -35,6 +37,8 @@ func run(args []string) error {
 		return runProbe(args[1:])
 	case "plan":
 		return runPlan(args[1:])
+	case "apply":
+		return runApply(args[1:])
 	case "boot-plan":
 		return runBootPlan(args[1:])
 	case "update":
@@ -99,6 +103,46 @@ func runPlan(args []string) error {
 		return err
 	}
 	return printJSON(ep)
+}
+
+func runApply(args []string) error {
+	flags, err := parseFlags(args, map[string]bool{
+		"--manifest": true, "--config": true, "--probe-fixture": true,
+		"--artifact-dir": true, "--pubkey": true, "--target-image": true,
+		"--force-wipe": false, "--dry-run": false, "--json": false,
+	})
+	if err != nil {
+		return err
+	}
+	m, err := manifest.LoadManifest(flags["--manifest"])
+	if err != nil {
+		return err
+	}
+	p, err := manifest.LoadInstallPlan(flags["--config"])
+	if err != nil {
+		return err
+	}
+	if flags["--force-wipe"] == "true" {
+		p.WipePolicy = "allow-wipe-existing"
+	}
+	fix, err := probe.LoadFixture(flags["--probe-fixture"])
+	if err != nil {
+		return manifest.NewExitError(manifest.ExitValidation, "Validation error: load probe fixture: %v", err)
+	}
+	ep, err := plan.Build(m, p, fix)
+	if err != nil {
+		return err
+	}
+	return apply.Execute(context.Background(), apply.Options{
+		Manifest:      m,
+		Plan:          p,
+		ExecutionPlan: ep,
+		ArtifactDir:   flags["--artifact-dir"],
+		PubKeyPath:    flags["--pubkey"],
+		TargetImage:   flags["--target-image"],
+		DryRun:        flags["--dry-run"] == "true",
+		JSONEvents:    flags["--json"] == "true",
+	})
 }
 
 func runBootPlan(args []string) error {
