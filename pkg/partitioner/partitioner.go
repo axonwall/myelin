@@ -151,19 +151,36 @@ func buildPresetDisk(m *manifest.ImageManifest, p *manifest.InstallPlan, d probe
 		if d.SizeMB < 1024 {
 			espMB = 320
 		}
-		spec.Partitions = []PartitionSpec{
-			{Number: 1, Label: strings.ToUpper(prefix) + "_ESP", TypeGUID: efiTypeGUID, Action: "create", StartMiB: 1, SizeExpr: fixedExpr(espMB), FSType: "vfat", Role: "esp"},
-			{Number: 2, Label: "cidata", TypeGUID: linuxFSGUID, Action: "create", SizeExpr: "remainder", FSType: "vfat", Role: "data"},
+		if shouldCarveEdgeVault(d.SizeMB, p.TailReserve) {
+			spec.Partitions = []PartitionSpec{
+				{Number: 1, Label: strings.ToUpper(prefix) + "_ESP", TypeGUID: efiTypeGUID, Action: "create", StartMiB: 1, SizeExpr: fixedExpr(espMB), FSType: "vfat", Role: "esp"},
+				{Number: 2, Label: "cidata", TypeGUID: linuxFSGUID, Action: "create", SizeExpr: fixedExpr(128), FSType: "vfat", Role: "data"},
+				{Number: 3, Label: strings.ToUpper(prefix) + "_VAULT", TypeGUID: linuxFSGUID, Action: "create", SizeExpr: edgeVaultSizeExpr(p.TailReserve), Role: "edge-vault"},
+			}
+		} else {
+			spec.Partitions = []PartitionSpec{
+				{Number: 1, Label: strings.ToUpper(prefix) + "_ESP", TypeGUID: efiTypeGUID, Action: "create", StartMiB: 1, SizeExpr: fixedExpr(espMB), FSType: "vfat", Role: "esp"},
+				{Number: 2, Label: "cidata", TypeGUID: linuxFSGUID, Action: "create", SizeExpr: "remainder", FSType: "vfat", Role: "data"},
+			}
 		}
 	case "uki-dual-esp":
 		espMB := int64(512)
 		if d.SizeMB < 1536 {
 			espMB = 384
 		}
-		spec.Partitions = []PartitionSpec{
-			{Number: 1, Label: strings.ToUpper(prefix) + "_ESP_A", TypeGUID: efiTypeGUID, Action: "create", StartMiB: 1, SizeExpr: fixedExpr(espMB), FSType: "vfat", Role: "esp"},
-			{Number: 2, Label: strings.ToUpper(prefix) + "_ESP_B", TypeGUID: efiTypeGUID, Action: "create", SizeExpr: fixedExpr(espMB), FSType: "vfat", Role: "esp-standby"},
-			{Number: 3, Label: "cidata", TypeGUID: linuxFSGUID, Action: "create", SizeExpr: "remainder", FSType: "vfat", Role: "data"},
+		if shouldCarveEdgeVault(d.SizeMB, p.TailReserve) {
+			spec.Partitions = []PartitionSpec{
+				{Number: 1, Label: strings.ToUpper(prefix) + "_ESP_A", TypeGUID: efiTypeGUID, Action: "create", StartMiB: 1, SizeExpr: fixedExpr(espMB), FSType: "vfat", Role: "esp"},
+				{Number: 2, Label: strings.ToUpper(prefix) + "_ESP_B", TypeGUID: efiTypeGUID, Action: "create", SizeExpr: fixedExpr(espMB), FSType: "vfat", Role: "esp-standby"},
+				{Number: 3, Label: "cidata", TypeGUID: linuxFSGUID, Action: "create", SizeExpr: fixedExpr(128), FSType: "vfat", Role: "data"},
+				{Number: 4, Label: strings.ToUpper(prefix) + "_VAULT", TypeGUID: linuxFSGUID, Action: "create", SizeExpr: edgeVaultSizeExpr(p.TailReserve), Role: "edge-vault"},
+			}
+		} else {
+			spec.Partitions = []PartitionSpec{
+				{Number: 1, Label: strings.ToUpper(prefix) + "_ESP_A", TypeGUID: efiTypeGUID, Action: "create", StartMiB: 1, SizeExpr: fixedExpr(espMB), FSType: "vfat", Role: "esp"},
+				{Number: 2, Label: strings.ToUpper(prefix) + "_ESP_B", TypeGUID: efiTypeGUID, Action: "create", SizeExpr: fixedExpr(espMB), FSType: "vfat", Role: "esp-standby"},
+				{Number: 3, Label: "cidata", TypeGUID: linuxFSGUID, Action: "create", SizeExpr: "remainder", FSType: "vfat", Role: "data"},
+			}
 		}
 	case "zfs-zbm", "btrfs-snapper", "ext4-root":
 		spec.Partitions = buildSnapshotOrRootPartitions(prefix, p, d.SizeMB, ramMB)
@@ -242,9 +259,28 @@ func buildTailPartition(prefix string, num int, mode string) (PartitionSpec, boo
 		return PartitionSpec{Number: num, Label: prefix + "_tank_1", TypeGUID: linuxFSGUID, Action: "create", SizeExpr: "remainder", FSType: "xfs", MountPoint: "/mnt/tank", Role: "data"}, true
 	case "raw-partition":
 		return PartitionSpec{Number: num, Label: prefix + "_raw_1", TypeGUID: linuxFSGUID, Action: "create", SizeExpr: "remainder", Role: "raw"}, true
+	case "edge-vault":
+		return PartitionSpec{Number: num, Label: strings.ToUpper(prefix) + "_VAULT", TypeGUID: linuxFSGUID, Action: "create", SizeExpr: "remainder", Role: "edge-vault"}, true
 	default:
 		return PartitionSpec{}, false
 	}
+}
+
+func shouldCarveEdgeVault(diskMB int64, tr *manifest.TailReserve) bool {
+	if tr != nil && tr.Mode == "unallocated" {
+		return false
+	}
+	if tr != nil && tr.Mode == "edge-vault" {
+		return true
+	}
+	return diskMB >= 65536
+}
+
+func edgeVaultSizeExpr(tr *manifest.TailReserve) string {
+	if tr != nil && strings.TrimSpace(tr.SizeSpec) != "" {
+		return strings.TrimSpace(tr.SizeSpec)
+	}
+	return "remainder"
 }
 
 func applyTailReserve(spec *DiskSpec, prefix string, tr *manifest.TailReserve, diskMB int64) {

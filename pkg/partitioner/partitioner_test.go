@@ -83,3 +83,31 @@ func TestBtrfsAndZbmTailModesAndSwapDisable(t *testing.T) {
 		t.Fatalf("expected btrfs /mnt/tank tail, got %+v", tail)
 	}
 }
+
+func TestUKIDualESPEdgeVaultCarving(t *testing.T) {
+	mUki, _ := manifest.LoadManifest("../../testdata/axonwall-uki.yaml")
+	pUki, _ := manifest.LoadInstallPlan("../../testdata/uki-dual-esp.yaml")
+
+	// Small 16 GiB disk preserves legacy 3-partition layout (cidata = remainder).
+	fix16g, _ := probe.LoadFixture("../../testdata/probe-empty-16g.json")
+	sg16, err := Compile(mUki, pUki, fix16g)
+	if err != nil {
+		t.Fatalf("16G uki-dual-esp failed: %v", err)
+	}
+	if len(sg16.Disks[0].Partitions) != 3 {
+		t.Fatalf("expected 3 partitions on 16G uki-dual-esp, got %+v", sg16.Disks[0].Partitions)
+	}
+
+	// Large 1 TiB disk caps cidata at 128 MiB and carves p4 AXON_VAULT (edge-vault).
+	fix1t, _ := probe.LoadFixture("../../testdata/probe-empty-1t.json")
+	p1t := *pUki
+	p1t.Disks.System = []string{"/dev/nvme0n1"}
+	sg1t, err := Compile(mUki, &p1t, fix1t)
+	if err != nil {
+		t.Fatalf("1T uki-dual-esp failed: %v", err)
+	}
+	parts := sg1t.Disks[0].Partitions
+	if len(parts) != 4 || parts[2].SizeExpr != "fixed:128MiB" || parts[3].Label != "AXON_VAULT" || parts[3].Role != "edge-vault" {
+		t.Fatalf("expected 4 partitions with 128MiB cidata and AXON_VAULT, got %+v", parts)
+	}
+}

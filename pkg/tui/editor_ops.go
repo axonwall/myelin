@@ -264,6 +264,8 @@ func applyPartitionFS(pt *partitioner.PartitionSpec, fs string) bool {
 		}
 	case "raw":
 		pt.FSType, pt.TypeGUID, pt.Role, pt.MountPoint = "", guidLinuxFS, "raw", ""
+	case "edge-vault", "vault":
+		pt.FSType, pt.TypeGUID, pt.Role, pt.MountPoint = "", guidLinuxFS, "edge-vault", ""
 	default:
 		return false
 	}
@@ -340,6 +342,8 @@ func normalizeTailMode(raw string) string {
 		return "xfs-data"
 	case "raw", "raw-partition":
 		return "raw-partition"
+	case "edge-vault", "vault":
+		return "edge-vault"
 	case "none", "unallocated", "off":
 		return "unallocated"
 	default:

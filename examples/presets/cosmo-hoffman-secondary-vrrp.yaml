@@ -12,6 +12,9 @@ plan:
   edition: edge-uki
   layout: uki-dual-esp
   wipePolicy: allow-wipe-existing
+  tailReserve:
+    mode: edge-vault
+    sizeSpec: remainder
   identity:
     hostname: cosmo
   ukiHub:

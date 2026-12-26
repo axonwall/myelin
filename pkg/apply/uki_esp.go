@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/axonwall/myelin/pkg/edgevault"
 	"github.com/axonwall/myelin/pkg/manifest"
 	"github.com/axonwall/myelin/pkg/partitioner"
 )
@@ -99,6 +100,10 @@ func writeOneUKIDiskNative(
 		case "data":
 			if err := FormatAndPopulateFAT32(f, offBytes, szBytes, "CIDATA", cidataFiles); err != nil {
 				return manifest.NewExitError(manifest.ExitRuntimeError, "format/populate cidata: %v", err)
+			}
+		case "edge-vault":
+			if err := edgevault.FormatPartition(f, offBytes, szBytes); err != nil {
+				return manifest.NewExitError(manifest.ExitRuntimeError, "format edge-vault %s: %v", pt.Label, err)
 			}
 		}
 	}

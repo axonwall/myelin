@@ -103,6 +103,8 @@ func renderExtentTable(d partitioner.DiskSpec, selectedRow int) string {
 				mount = "standby-esp"
 			case "root-standby":
 				mount = "standby-root"
+			case "edge-vault":
+				mount = "raw:edge-vault"
 			default:
 				mount = "-"
 			}
@@ -125,6 +127,8 @@ func barSegmentLabel(pt partitioner.PartitionSpec) string {
 		return "ZFS:tank"
 	case "swap":
 		return "swap"
+	case "edge-vault":
+		return "VAULT"
 	}
 	if pt.Label != "" {
 		return pt.Label

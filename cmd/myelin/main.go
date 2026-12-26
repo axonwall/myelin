@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/axonwall/myelin/pkg/apply"
+	"github.com/axonwall/myelin/pkg/edgevault"
 	"github.com/axonwall/myelin/pkg/lifecycle"
 	"github.com/axonwall/myelin/pkg/liveinit"
 	"github.com/axonwall/myelin/pkg/manifest"
@@ -68,6 +70,8 @@ func run(args []string) error {
 		return runRollback(args[1:])
 	case "update":
 		return runUpdate(args[1:])
+	case "vault":
+		return runVault(args[1:])
 	default:
 		return manifest.NewExitError(manifest.ExitValidation, "Error: unknown command %q", args[0])
 	}
@@ -411,6 +415,88 @@ func runUpdate(args []string) error {
 		return manifest.NewExitError(manifest.ExitColdBootReq, "ACTION_REQUIRED: COLD_BOOT (reasons: %s). One-shot target staged; remove and restore AC/DC power.", strings.Join(bp.Reasons, ","))
 	}
 	return printJSON(bp)
+}
+
+func runVault(args []string) error {
+	if len(args) == 0 {
+		return manifest.NewExitError(manifest.ExitValidation, "Usage: myelin vault <inspect|list|export> --device <path> [--offset-mib <N>] [--id <objId>] [--out <file>] [--key-file <path>]")
+	}
+	sub := args[0]
+	flags, err := parseFlags(args[1:], map[string]bool{
+		"--device": true, "--offset-mib": true, "--id": true, "--out": true, "--key-file": true, "--json": false,
+	})
+	if err != nil {
+		return err
+	}
+	devPath := strings.TrimSpace(flags["--device"])
+	if devPath == "" {
+		return manifest.NewExitError(manifest.ExitValidation, "Error: --device is required")
+	}
+	explicitOff := int64(-1)
+	if raw := strings.TrimSpace(flags["--offset-mib"]); raw != "" {
+		n, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || n < 0 {
+			return manifest.NewExitError(manifest.ExitValidation, "Error: invalid --offset-mib %q", raw)
+		}
+		explicitOff = n
+	}
+	offBytes, err := edgevault.LocateVaultPartition(devPath, explicitOff)
+	if err != nil {
+		return manifest.NewExitError(manifest.ExitRuntimeError, "locate AXON_VAULT: %v", err)
+	}
+	f, err := os.Open(devPath)
+	if err != nil {
+		return manifest.NewExitError(manifest.ExitRuntimeError, "open %s: %v", devPath, err)
+	}
+	defer f.Close()
+
+	switch sub {
+	case "inspect":
+		sum, _, err := edgevault.Inspect(f, offBytes)
+		if err != nil {
+			return manifest.NewExitError(manifest.ExitRuntimeError, "vault inspect failed: %v", err)
+		}
+		return printJSON(sum)
+	case "list":
+		_, idx, err := edgevault.Inspect(f, offBytes)
+		if err != nil {
+			return manifest.NewExitError(manifest.ExitRuntimeError, "vault list failed: %v", err)
+		}
+		return printJSON(idx.Objects)
+	case "export":
+		objID := strings.TrimSpace(flags["--id"])
+		outPath := strings.TrimSpace(flags["--out"])
+		if objID == "" || outPath == "" {
+			return manifest.NewExitError(manifest.ExitValidation, "Usage: myelin vault export --device <path> --id <objId> --out <file> [--key-file <path>]")
+		}
+		meta, data, err := edgevault.ExportObject(f, offBytes, objID)
+		if err != nil {
+			return manifest.NewExitError(manifest.ExitRuntimeError, "vault export failed: %v", err)
+		}
+		if kf := strings.TrimSpace(flags["--key-file"]); kf != "" {
+			key, err := os.ReadFile(kf)
+			if err != nil {
+				return manifest.NewExitError(manifest.ExitRuntimeError, "read --key-file: %v", err)
+			}
+			key = []byte(strings.TrimSpace(string(key)))
+			if len(key) != 32 {
+				key, err = os.ReadFile(kf)
+				if err != nil || len(key) != 32 {
+					return manifest.NewExitError(manifest.ExitValidation, "Error: --key-file must contain a 32-byte raw master key")
+				}
+			}
+			data, err = edgevault.DecryptAES256GCM(key, *meta, data)
+			if err != nil {
+				return manifest.NewExitError(manifest.ExitVerifyError, "decrypt failed: %v", err)
+			}
+		}
+		if err := os.WriteFile(outPath, data, 0o600); err != nil {
+			return manifest.NewExitError(manifest.ExitRuntimeError, "write --out: %v", err)
+		}
+		return printJSON(map[string]any{"id": meta.ID, "tier": meta.Tier, "bytes": len(data), "out": outPath, "decrypted": flags["--key-file"] != ""})
+	default:
+		return manifest.NewExitError(manifest.ExitValidation, "Error: unknown vault subcommand %q", sub)
+	}
 }
 
 func parseFlags(args []string, spec map[string]bool) (map[string]string, error) {
