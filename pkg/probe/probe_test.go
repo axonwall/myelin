@@ -31,6 +31,7 @@ func TestProbeHostSyntheticSysfsAndTrueNASDisk(t *testing.T) {
 	// Synthetic NICs (eth0 carrier up, lo skipped)
 	mustWrite("sys/class/net/lo/address", "00:00:00:00:00:00\n")
 	mustWrite("sys/class/net/eth0/address", "68:1d:ef:31:f4:21\n")
+	mustWrite("sys/class/net/eth0/flags", "0x1003\n")
 	mustWrite("sys/class/net/eth0/carrier", "1\n")
 	mustWrite("sys/class/net/eth0/speed", "1000\n")
 	mustWrite("sys/class/net/eth0/mtu", "1500\n")
@@ -75,8 +76,11 @@ func TestProbeHostSyntheticSysfsAndTrueNASDisk(t *testing.T) {
 	if fix.HostRAMMB != 8192 || !fix.UEFI || fix.CPUISALevel != "x86-64-v2" {
 		t.Fatalf("unexpected host metadata: %+v", fix)
 	}
-	if len(fix.NICs) != 1 || fix.NICs[0].Name != "eth0" || !fix.NICs[0].Carrier || fix.NICs[0].SpeedMbps != 1000 {
+	if len(fix.NICs) != 1 || fix.NICs[0].Name != "eth0" || !fix.NICs[0].AdminUp || !fix.NICs[0].Carrier || fix.NICs[0].SpeedMbps != 1000 {
 		t.Fatalf("unexpected NICs: %+v", fix.NICs)
+	}
+	if brought := BringUpPhysicalNICs(filepath.Join(root, "sys/class/net"), filepath.Join(root, "proc/sys/net")); len(brought) != 0 {
+		t.Fatalf("synthetic BringUpPhysicalNICs must be a no-op, got %v", brought)
 	}
 	if len(fix.Disks) != 2 {
 		t.Fatalf("expected 2 disks (sda, sdb), got %d: %+v", len(fix.Disks), fix.Disks)

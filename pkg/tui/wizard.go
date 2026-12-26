@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/axonwall/myelin/pkg/apply"
 	"github.com/axonwall/myelin/pkg/manifest"
@@ -370,6 +371,10 @@ func mapNICRolesInteractive(sc *bufio.Scanner, out io.Writer, probeFn func() (*p
 		}
 		fmt.Fprintln(out, "\n[Step 4] Physical NIC Role Mapping (plug cable to verify link):")
 		for _, nic := range fix.NICs {
+			admin := "DOWN"
+			if nic.AdminUp {
+				admin = "UP"
+			}
 			link := "NO CARRIER"
 			if nic.Carrier {
 				link = fmt.Sprintf("LINK UP %dMb/s", nic.SpeedMbps)
@@ -380,14 +385,17 @@ func mapNICRolesInteractive(sc *bufio.Scanner, out io.Writer, probeFn func() (*p
 			} else if nic.Name == p.UkiNetwork.LanDevice {
 				role = "LAN"
 			}
-			fmt.Fprintf(out, "  %-6s  role=%-3s  mac=%s  drv=%-6s  pci=%-12s  [%s]\n",
-				nic.Name, role, nic.MAC, nic.Driver, nic.PCIAddr, link)
+			fmt.Fprintf(out, "  %-6s  role=%-3s  admin=%-4s  mac=%s  drv=%-6s  pci=%-12s  [%s]\n",
+				nic.Name, role, admin, nic.MAC, nic.Driver, nic.PCIAddr, link)
 		}
 		fmt.Fprintf(out, "  Current: WAN=%s  LAN=%s  CloneMAC=%s\n", p.UkiNetwork.WanDevice, p.UkiNetwork.LanDevice, p.UkiNetwork.WanCloneMAC)
 		fmt.Fprint(out, "[Enter] accept, [s] swap WAN/LAN, [r] refresh link status: ")
 		cmd := strings.ToLower(readLine(sc))
 		switch cmd {
 		case "r":
+			probe.BringUpPhysicalNICs("/sys/class/net", "/proc/sys/net")
+			fmt.Fprintln(out, "Polling PHY link state (1.5s)...")
+			time.Sleep(1500 * time.Millisecond)
 			continue
 		case "s":
 			p.UkiNetwork.WanDevice, p.UkiNetwork.LanDevice = p.UkiNetwork.LanDevice, p.UkiNetwork.WanDevice

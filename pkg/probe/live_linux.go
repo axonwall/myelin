@@ -115,6 +115,7 @@ func isLiveMountpoint(mps []string) bool {
 }
 
 func probeNICs(sysNetDir string) []NICDevice {
+	BringUpPhysicalNICs(sysNetDir, "/proc/sys/net")
 	entries, err := os.ReadDir(sysNetDir)
 	if err != nil {
 		return nil
@@ -129,6 +130,7 @@ func probeNICs(sysNetDir string) []NICDevice {
 		nic := NICDevice{
 			Name:    name,
 			MAC:     readTrimFile(filepath.Join(ndir, "address")),
+			AdminUp: (readHexOrInt(filepath.Join(ndir, "flags")) & 0x1) != 0,
 			Carrier: readTrimFile(filepath.Join(ndir, "carrier")) == "1",
 			MTU:     int(readInt64File(filepath.Join(ndir, "mtu"))),
 		}
@@ -292,6 +294,18 @@ func readInt64File(path string) int64 {
 		return 0
 	}
 	v, err := strconv.ParseInt(s, 10, 64)
+	if err != nil {
+		return 0
+	}
+	return v
+}
+
+func readHexOrInt(path string) int64 {
+	s := readTrimFile(path)
+	if s == "" {
+		return 0
+	}
+	v, err := strconv.ParseInt(s, 0, 64)
 	if err != nil {
 		return 0
 	}

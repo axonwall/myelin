@@ -13,6 +13,7 @@ import (
 
 	"github.com/axonwall/myelin/pkg/manifest"
 	"github.com/axonwall/myelin/pkg/preset"
+	"github.com/axonwall/myelin/pkg/probe"
 	"github.com/axonwall/myelin/pkg/tui"
 )
 
@@ -27,6 +28,9 @@ const (
 func RunLiveInit(ctx context.Context) error {
 	mountVirtualFilesystems()
 	fmt.Println("[MYELIN] Bare-Metal Live Installer initialized.")
+	if brought := probe.BringUpPhysicalNICs("/sys/class/net", "/proc/sys/net"); len(brought) > 0 {
+		fmt.Printf("[MYELIN] Powered up Ethernet PHYs: %v\n", brought)
+	}
 
 	seedDir := discoverSeedDir()
 	if seedDir != "" {

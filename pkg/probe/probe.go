@@ -23,6 +23,7 @@ type NICDevice struct {
 	MAC       string `json:"mac,omitempty"`
 	Driver    string `json:"driver,omitempty"`
 	PCIAddr   string `json:"pciAddr,omitempty"`
+	AdminUp   bool   `json:"adminUp,omitempty"`
 	Carrier   bool   `json:"carrier,omitempty"`
 	SpeedMbps int    `json:"speedMbps,omitempty"`
 	MTU       int    `json:"mtu,omitempty"`
