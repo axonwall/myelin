@@ -1,0 +1,45 @@
+apiVersion: myelin.axonwall.io/v1alpha1
+kind: InstallPreset
+metadata:
+  id: cosmo-hoffman-secondary-vrrp
+  title: "cosmo — Hoffman Bare-Metal Edge Router (5-Port WAN HA Backup)"
+  description: "Secondary bare-metal Axonwall Edge UKI sharing a 5-port WAN switch with astro using VRRP WAN gating."
+promptConfirmDisk: true
+promptVerifyNICLinks: true
+plan:
+  apiVersion: myelin.axonwall.io/v1alpha1
+  kind: InstallPlan
+  edition: edge-uki
+  layout: uki-dual-esp
+  wipePolicy: allow-wipe-existing
+  identity:
+    hostname: cosmo
+  ukiHub:
+    server: wss://10.46.49.10:2966/ws/satellite
+    satelliteId: cosmo
+    ztpTokenRef: /run/myelin/cosmo.ztp.token
+    caCertFile: /run/myelin/ca.crt
+  ukiNetwork:
+    wanDevice: eth0
+    wanAddress: dhcp
+    wanCloneMac: "68:1d:ef:31:f4:21"
+    wanVrrpGated: true
+    lanDevice: eth1
+    lanAddress: 10.46.49.4/24
+    vrrp:
+      enabled: true
+      vrid: 49
+      interface: eth1
+      priority: 100
+      nopreempt: true
+      advertIntSec: 1
+      gateWanOnMaster: true
+      virtualIps:
+        - 10.46.49.1/24
+    dhcpFallback:
+      mode: hub-failover
+      rangeStart: 10.46.49.150
+      rangeEnd: 10.46.49.239
+      gateway: 10.46.49.1
+      dns: [10.46.49.10, 1.1.1.1]
+      failoverAfterSec: 90

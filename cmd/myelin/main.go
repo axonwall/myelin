@@ -9,8 +9,10 @@ import (
 
 	"github.com/axonwall/myelin/pkg/apply"
 	"github.com/axonwall/myelin/pkg/lifecycle"
+	"github.com/axonwall/myelin/pkg/liveinit"
 	"github.com/axonwall/myelin/pkg/manifest"
 	"github.com/axonwall/myelin/pkg/plan"
+	"github.com/axonwall/myelin/pkg/preset"
 	"github.com/axonwall/myelin/pkg/probe"
 	"github.com/axonwall/myelin/pkg/tui"
 )
@@ -18,6 +20,12 @@ import (
 const version = "0.1.0"
 
 func main() {
+	if os.Getpid() == 1 {
+		if err := liveinit.RunLiveInit(context.Background()); err != nil {
+			fmt.Fprintln(os.Stderr, err.Error())
+		}
+		return
+	}
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, err.Error())
 		os.Exit(manifest.ExitCode(err))
@@ -42,6 +50,14 @@ func run(args []string) error {
 		return runApply(args[1:])
 	case "tui":
 		return runTUI(args[1:])
+	case "wizard":
+		return runWizard(args[1:])
+	case "live-init":
+		return liveinit.RunLiveInit(context.Background())
+	case "preset":
+		return runPreset(args[1:])
+	case "usb-seed":
+		return runUSBSeed(args[1:])
 	case "boot-plan":
 		return runBootPlan(args[1:])
 	case "stage":
@@ -70,17 +86,21 @@ func runManifest(args []string) error {
 	return nil
 }
 
+func loadOrProbe(fixturePath string) (*probe.Fixture, error) {
+	if strings.TrimSpace(fixturePath) != "" {
+		return probe.LoadFixture(fixturePath)
+	}
+	return probe.ProbeHost(probe.ProbeOptions{})
+}
+
 func runProbe(args []string) error {
 	flags, err := parseFlags(args, map[string]bool{"--probe-fixture": true, "--json": false})
 	if err != nil {
 		return err
 	}
-	if flags["--probe-fixture"] == "" {
-		return manifest.NewExitError(manifest.ExitValidation, "Error: --probe-fixture is required in unprivileged mode")
-	}
-	fix, err := probe.LoadFixture(flags["--probe-fixture"])
+	fix, err := loadOrProbe(flags["--probe-fixture"])
 	if err != nil {
-		return manifest.NewExitError(manifest.ExitRuntimeError, "Error: load probe fixture: %v", err)
+		return manifest.NewExitError(manifest.ExitRuntimeError, "Error: probe host: %v", err)
 	}
 	return printJSON(fix)
 }
@@ -103,7 +123,7 @@ func runPlan(args []string) error {
 	if flags["--force-wipe"] == "true" {
 		p.WipePolicy = "allow-wipe-existing"
 	}
-	fix, err := probe.LoadFixture(flags["--probe-fixture"])
+	fix, err := loadOrProbe(flags["--probe-fixture"])
 	if err != nil {
 		return manifest.NewExitError(manifest.ExitValidation, "Validation error: load probe fixture: %v", err)
 	}
@@ -118,7 +138,7 @@ func runApply(args []string) error {
 	flags, err := parseFlags(args, map[string]bool{
 		"--manifest": true, "--config": true, "--probe-fixture": true,
 		"--artifact-dir": true, "--pubkey": true, "--target-image": true,
-		"--force-wipe": false, "--dry-run": false, "--json": false,
+		"--force-wipe": false, "--dry-run": false, "--json": false, "--native": false,
 	})
 	if err != nil {
 		return err
@@ -134,7 +154,7 @@ func runApply(args []string) error {
 	if flags["--force-wipe"] == "true" {
 		p.WipePolicy = "allow-wipe-existing"
 	}
-	fix, err := probe.LoadFixture(flags["--probe-fixture"])
+	fix, err := loadOrProbe(flags["--probe-fixture"])
 	if err != nil {
 		return manifest.NewExitError(manifest.ExitValidation, "Validation error: load probe fixture: %v", err)
 	}
@@ -150,6 +170,7 @@ func runApply(args []string) error {
 		PubKeyPath:    flags["--pubkey"],
 		TargetImage:   flags["--target-image"],
 		DryRun:        flags["--dry-run"] == "true",
+		NativeMode:    flags["--native"] == "true",
 		JSONEvents:    flags["--json"] == "true",
 	})
 }
@@ -165,7 +186,7 @@ func runTUI(args []string) error {
 	if err != nil {
 		return err
 	}
-	fix, err := probe.LoadFixture(flags["--probe-fixture"])
+	fix, err := loadOrProbe(flags["--probe-fixture"])
 	if err != nil {
 		return manifest.NewExitError(manifest.ExitValidation, "Validation error: load probe fixture: %v", err)
 	}
@@ -185,6 +206,102 @@ func runTUI(args []string) error {
 		return nil
 	}
 	return tui.RunInteractive(os.Stdin, os.Stdout, st)
+}
+
+func runWizard(args []string) error {
+	flags, err := parseFlags(args, map[string]bool{
+		"--manifest": true, "--preset-dir": true, "--artifact-dir": true,
+		"--pubkey": true, "--target-image": true, "--autoinstall-preset": true,
+		"--target-disk": true, "--yes": false,
+	})
+	if err != nil {
+		return err
+	}
+	m, err := manifest.LoadManifest(flags["--manifest"])
+	if err != nil {
+		return err
+	}
+	presets, err := preset.LoadPresetsFromDir(flags["--preset-dir"])
+	if err != nil {
+		return err
+	}
+	return tui.RunWizard(context.Background(), os.Stdin, os.Stdout, tui.WizardOptions{
+		Manifest:          m,
+		Presets:           presets,
+		ArtifactDir:       flags["--artifact-dir"],
+		PubKeyPath:        flags["--pubkey"],
+		TargetImage:       flags["--target-image"],
+		AutoInstallPreset: flags["--autoinstall-preset"],
+		TargetDisk:        flags["--target-disk"],
+		AssumeYes:         flags["--yes"] == "true",
+	})
+}
+
+func runPreset(args []string) error {
+	if len(args) < 2 {
+		return manifest.NewExitError(manifest.ExitValidation, "Usage: myelin preset <validate|list> <file-or-dir>")
+	}
+	switch args[0] {
+	case "validate":
+		pr, err := preset.LoadPreset(args[1])
+		if err != nil {
+			return err
+		}
+		fmt.Printf("OK: preset valid (id=%s, layout=%s, title=%s)\n", pr.Metadata.ID, pr.Plan.Layout, pr.Metadata.Title)
+		return nil
+	case "list":
+		list, err := preset.LoadPresetsFromDir(args[1])
+		if err != nil {
+			return err
+		}
+		return printJSON(list)
+	default:
+		return manifest.NewExitError(manifest.ExitValidation, "Usage: myelin preset <validate|list> <file-or-dir>")
+	}
+}
+
+func runUSBSeed(args []string) error {
+	opts := preset.SeedOptions{SecretFiles: make(map[string]string)}
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--base-iso":
+			i++
+			opts.BaseISO = args[i]
+		case "--out":
+			i++
+			opts.OutISO = args[i]
+		case "--seed-dir":
+			i++
+			opts.SeedDir = args[i]
+		case "--ca-cert":
+			i++
+			opts.CACertFile = args[i]
+		case "--default-preset":
+			i++
+			opts.DefaultPreset = args[i]
+		case "--preset":
+			i++
+			opts.PresetFiles = append(opts.PresetFiles, args[i])
+		case "--secret":
+			i++
+			parts := strings.SplitN(args[i], "=", 2)
+			if len(parts) != 2 {
+				return manifest.NewExitError(manifest.ExitValidation, "invalid --secret format (expected name=path)")
+			}
+			opts.SecretFiles[parts[0]] = parts[1]
+		default:
+			return manifest.NewExitError(manifest.ExitValidation, "unknown usb-seed flag: %s", args[i])
+		}
+	}
+	if err := preset.SeedISO(opts); err != nil {
+		return err
+	}
+	if opts.SeedDir != "" {
+		fmt.Printf("OK: seeded Myelin directory %s (%d presets, %d secrets)\n", opts.SeedDir, len(opts.PresetFiles), len(opts.SecretFiles))
+		return nil
+	}
+	fmt.Printf("OK: wrote seeded ISO %s (%d presets, %d secrets)\n", opts.OutISO, len(opts.PresetFiles), len(opts.SecretFiles))
+	return nil
 }
 
 func runBootPlan(args []string) error {

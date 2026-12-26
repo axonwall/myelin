@@ -10,7 +10,7 @@ import (
 
 var (
 	validWipePolicies = []string{"fail-closed", "allow-wipe-existing", "selective-partitions", "keep-partitions"}
-	forbiddenInline   = []string{"passphrase", "adminPassword", "joinToken", "pairCode"}
+	forbiddenInline   = []string{"passphrase", "adminPassword", "joinToken", "pairCode", "ztpToken"}
 )
 
 type InstallPlan struct {
@@ -26,6 +26,7 @@ type InstallPlan struct {
 	Encryption     *EncryptionCfg  `yaml:"encryption,omitempty" json:"encryption,omitempty"`
 	Identity       *IdentityCfg    `yaml:"identity,omitempty" json:"identity,omitempty"`
 	UkiHub         *UkiHubCfg      `yaml:"ukiHub,omitempty" json:"ukiHub,omitempty"`
+	UkiNetwork     *UkiNetworkCfg  `yaml:"ukiNetwork,omitempty" json:"ukiNetwork,omitempty"`
 	K3s            *K3sCfg         `yaml:"k3s,omitempty" json:"k3s,omitempty"`
 	StarterPacks   []string        `yaml:"starterPacks,omitempty" json:"starterPacks,omitempty"`
 	HostRAMMB      int             `yaml:"hostRAMMB,omitempty" json:"hostRAMMB,omitempty"`
@@ -101,8 +102,49 @@ type IdentityCfg struct {
 
 type UkiHubCfg struct {
 	Server         string `yaml:"server,omitempty" json:"server,omitempty"`
+	SatelliteID    string `yaml:"satelliteId,omitempty" json:"satelliteId,omitempty"`
+	ZtpTokenRef    string `yaml:"ztpTokenRef,omitempty" json:"ztpTokenRef,omitempty"`
+	CACertFile     string `yaml:"caCertFile,omitempty" json:"caCertFile,omitempty"`
+	CACertPEM      string `yaml:"caCertPem,omitempty" json:"caCertPem,omitempty"`
 	PairBundleRef  string `yaml:"pairBundleRef,omitempty" json:"pairBundleRef,omitempty"`
 	ExpectedSHA256 string `yaml:"expectedSha256,omitempty" json:"expectedSha256,omitempty"`
+}
+
+// UkiNetworkCfg defines bare-metal WAN/LAN/VRRP/DHCP-fallback settings written into cidata.
+type UkiNetworkCfg struct {
+	WanDevice    string              `yaml:"wanDevice,omitempty" json:"wanDevice,omitempty"`
+	WanAddress   string              `yaml:"wanAddress,omitempty" json:"wanAddress,omitempty"`
+	WanGateway   string              `yaml:"wanGateway,omitempty" json:"wanGateway,omitempty"`
+	WanCloneMAC  string              `yaml:"wanCloneMac,omitempty" json:"wanCloneMac,omitempty"`
+	WanVrrpGated bool                `yaml:"wanVrrpGated,omitempty" json:"wanVrrpGated,omitempty"`
+	LanDevice    string              `yaml:"lanDevice,omitempty" json:"lanDevice,omitempty"`
+	LanAddress   string              `yaml:"lanAddress,omitempty" json:"lanAddress,omitempty"`
+	LanSecondary []string            `yaml:"lanSecondary,omitempty" json:"lanSecondary,omitempty"`
+	Standalone   bool                `yaml:"standalone,omitempty" json:"standalone,omitempty"`
+	APIListen    string              `yaml:"apiListen,omitempty" json:"apiListen,omitempty"`
+	Vrrp         *UkiVrrpCfg         `yaml:"vrrp,omitempty" json:"vrrp,omitempty"`
+	DhcpFallback *UkiDhcpFallbackCfg `yaml:"dhcpFallback,omitempty" json:"dhcpFallback,omitempty"`
+}
+
+type UkiVrrpCfg struct {
+	Enabled         bool     `yaml:"enabled" json:"enabled"`
+	VRID            int      `yaml:"vrid" json:"vrid"`
+	Interface       string   `yaml:"interface" json:"interface"`
+	Priority        int      `yaml:"priority" json:"priority"`
+	NoPreempt       bool     `yaml:"nopreempt,omitempty" json:"nopreempt,omitempty"`
+	AdvertIntSec    int      `yaml:"advertIntSec,omitempty" json:"advertIntSec,omitempty"`
+	AuthPasswordRef string   `yaml:"authPasswordRef,omitempty" json:"authPasswordRef,omitempty"`
+	VirtualIPs      []string `yaml:"virtualIps,omitempty" json:"virtualIps,omitempty"`
+	GateWanOnMaster bool     `yaml:"gateWanOnMaster,omitempty" json:"gateWanOnMaster,omitempty"`
+}
+
+type UkiDhcpFallbackCfg struct {
+	Mode             string   `yaml:"mode" json:"mode"`
+	RangeStart       string   `yaml:"rangeStart,omitempty" json:"rangeStart,omitempty"`
+	RangeEnd         string   `yaml:"rangeEnd,omitempty" json:"rangeEnd,omitempty"`
+	Gateway          string   `yaml:"gateway,omitempty" json:"gateway,omitempty"`
+	DNS              []string `yaml:"dns,omitempty" json:"dns,omitempty"`
+	FailoverAfterSec int      `yaml:"failoverAfterSec,omitempty" json:"failoverAfterSec,omitempty"`
 }
 
 type K3sCfg struct {
@@ -161,6 +203,16 @@ func ValidateInstallPlan(p *InstallPlan) error {
 	}
 	if err := validateSecretRef("identity.adminPasswordRef", p.adminRef()); err != nil {
 		return err
+	}
+	if p.UkiHub != nil {
+		if err := validateSecretRef("ukiHub.ztpTokenRef", p.UkiHub.ZtpTokenRef); err != nil {
+			return err
+		}
+	}
+	if p.UkiNetwork != nil && p.UkiNetwork.Vrrp != nil {
+		if err := validateSecretRef("ukiNetwork.vrrp.authPasswordRef", p.UkiNetwork.Vrrp.AuthPasswordRef); err != nil {
+			return err
+		}
 	}
 	return nil
 }

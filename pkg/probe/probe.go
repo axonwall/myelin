@@ -17,24 +17,43 @@ type ExistingPartition struct {
 	Mountpoints []string `json:"mountpoints,omitempty"`
 }
 
-// DiskDevice represents a discovered block device and its probe metadata.
-type DiskDevice struct {
-	Path        string              `json:"path"`
-	SizeMB      int64               `json:"sizeMB"`
-	Removable   bool                `json:"removable,omitempty"`
-	Mounted     bool                `json:"mounted,omitempty"`
-	HasTable    bool                `json:"hasTable,omitempty"`
-	Summary     string              `json:"summary,omitempty"`
-	Partitions  []ExistingPartition `json:"partitions,omitempty"`
-	ZfsPool     string              `json:"zfsPool,omitempty"`
-	RaidMember  bool                `json:"raidMember,omitempty"`
+// NICDevice describes a physical network interface discovered via sysfs.
+type NICDevice struct {
+	Name      string `json:"name"`
+	MAC       string `json:"mac,omitempty"`
+	Driver    string `json:"driver,omitempty"`
+	PCIAddr   string `json:"pciAddr,omitempty"`
+	Carrier   bool   `json:"carrier,omitempty"`
+	SpeedMbps int    `json:"speedMbps,omitempty"`
+	MTU       int    `json:"mtu,omitempty"`
 }
 
-// Fixture holds probed host disks and RAM metadata for unprivileged planning/tests.
+// DiskDevice represents a discovered block device and its probe metadata.
+type DiskDevice struct {
+	Path       string              `json:"path"`
+	SizeMB     int64               `json:"sizeMB"`
+	Removable  bool                `json:"removable,omitempty"`
+	Mounted    bool                `json:"mounted,omitempty"`
+	BootMedium bool                `json:"bootMedium,omitempty"`
+	ReadOnly   bool                `json:"readOnly,omitempty"`
+	Model      string              `json:"model,omitempty"`
+	Transport  string              `json:"transport,omitempty"`
+	HasTable   bool                `json:"hasTable,omitempty"`
+	Summary    string              `json:"summary,omitempty"`
+	Partitions []ExistingPartition `json:"partitions,omitempty"`
+	ZfsPool    string              `json:"zfsPool,omitempty"`
+	RaidMember bool                `json:"raidMember,omitempty"`
+}
+
+// Fixture holds probed host disks, NICs, CPU ISA, and RAM metadata.
 type Fixture struct {
-	HostRAMMB int          `json:"hostRAMMB,omitempty"`
-	UEFI      bool         `json:"uefi,omitempty"`
-	Disks     []DiskDevice `json:"disks"`
+	HostRAMMB     int          `json:"hostRAMMB,omitempty"`
+	UEFI          bool         `json:"uefi,omitempty"`
+	CPUArch       string       `json:"cpuArch,omitempty"`
+	CPUISALevel   string       `json:"cpuISALevel,omitempty"`
+	BootMediaDisk string       `json:"bootMediaDisk,omitempty"`
+	NICs          []NICDevice  `json:"nics,omitempty"`
+	Disks         []DiskDevice `json:"disks"`
 }
 
 // LoadFixture loads a probe fixture JSON file.

@@ -57,6 +57,7 @@ type Options struct {
 	PubKeyPath    string
 	TargetImage   string
 	DryRun        bool
+	NativeMode    bool
 	JSONEvents    bool
 	Runner        Runner
 	Out           io.Writer
@@ -82,6 +83,12 @@ func Execute(ctx context.Context, opts Options) error {
 	if opts.DryRun {
 		emit(opts, totalPhases, "Dry-run complete (zero disk writes)")
 		return nil
+	}
+
+	layout := opts.ExecutionPlan.Layout
+	_, isRealExec := opts.Runner.(ExecRunner)
+	if (opts.NativeMode || isRealExec) && (layout == "uki-compact" || layout == "uki-dual-esp") {
+		return ExecuteUKINative(ctx, opts)
 	}
 
 	targetDev, cleanup, err := prepareTarget(ctx, opts)
@@ -224,6 +231,15 @@ func formatOne(ctx context.Context, r Runner, pp string, pt partitioner.Partitio
 		}
 	case "xfs":
 		bin = "mkfs.xfs"
+		args = []string{"-f", pp}
+		if pt.Label != "" {
+			args = []string{"-f", "-L", pt.Label, pp}
+		}
+	case "btrfs":
+		if pt.MountPoint == "/" {
+			return nil
+		}
+		bin = "mkfs.btrfs"
 		args = []string{"-f", pp}
 		if pt.Label != "" {
 			args = []string{"-f", "-L", pt.Label, pp}

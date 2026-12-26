@@ -1,0 +1,37 @@
+apiVersion: myelin.axonwall.io/v1alpha1
+kind: InstallPreset
+metadata:
+  id: astro-hoffman-primary
+  title: "astro — Hoffman Bare-Metal Edge Router (Primary)"
+  description: "Dedicated bare-metal Axonwall Edge UKI taking over jukiter's WAN (cloned MAC) and LAN gateway 10.46.49.1/24."
+  default: true
+promptConfirmDisk: true
+promptVerifyNICLinks: true
+plan:
+  apiVersion: myelin.axonwall.io/v1alpha1
+  kind: InstallPlan
+  edition: edge-uki
+  layout: uki-dual-esp
+  wipePolicy: allow-wipe-existing
+  identity:
+    hostname: astro
+  ukiHub:
+    server: wss://10.46.49.2:2966/ws/satellite
+    satelliteId: astro
+    ztpTokenRef: /run/myelin/astro.ztp.token
+    caCertFile: /run/myelin/ca.crt
+  ukiNetwork:
+    wanDevice: eth0
+    wanAddress: dhcp
+    wanCloneMac: "68:1d:ef:31:f4:21"
+    lanDevice: eth1
+    lanAddress: 10.46.49.1/24
+    lanSecondary:
+      - 10.46.49.3/24
+    dhcpFallback:
+      mode: hub-failover
+      rangeStart: 10.46.49.150
+      rangeEnd: 10.46.49.239
+      gateway: 10.46.49.1
+      dns: [10.46.49.2, 1.1.1.1]
+      failoverAfterSec: 90

@@ -20,8 +20,10 @@ func RenderPartitionBar(d partitioner.DiskSpec, width int) string {
 	}
 	var segs []string
 	used := 0
+	var allocMB int64
 	for _, pt := range d.Partitions {
 		mb := pt.ResolvedSectorCount / sectorsPerMiB
+		allocMB += mb
 		lbl := barSegmentLabel(pt)
 		text := fmt.Sprintf("%s %s", lbl, formatSize(mb))
 		cells := int((mb * int64(width)) / totalMB)
@@ -51,7 +53,25 @@ func RenderPartitionBar(d partitioner.DiskSpec, width int) string {
 		}
 		used += cells
 	}
+	if freeMB := diskFreeMB(d); freeMB >= 16 {
+		segs = append(segs, fmt.Sprintf("[..Free %s..]", formatSize(freeMB)))
+	}
 	return strings.Join(segs, "")
+}
+
+func diskFreeMB(d partitioner.DiskSpec) int64 {
+	usableMB := d.SizeMB - 2
+	if usableMB < 0 {
+		return 0
+	}
+	var allocMB int64
+	for _, pt := range d.Partitions {
+		allocMB += pt.ResolvedSectorCount / sectorsPerMiB
+	}
+	if allocMB >= usableMB {
+		return 0
+	}
+	return usableMB - allocMB
 }
 
 func renderExtentTable(d partitioner.DiskSpec, selectedRow int) string {
@@ -89,6 +109,10 @@ func renderExtentTable(d partitioner.DiskSpec, selectedRow int) string {
 		}
 		fmt.Fprintf(&b, "  %s%-2d %-11s %-11s %-11s %-11s %-15s %s\n",
 			cursor, pt.Number, pt.Action, formatSize(startMB), formatSize(sizeMB), typeFS, pt.Label, mount)
+	}
+	if freeMB := diskFreeMB(d); freeMB >= 16 {
+		fmt.Fprintf(&b, "   -  unallocated %-11s %-11s %-11s %-15s %s\n",
+			"-", formatSize(freeMB), "free", "-", "unallocated")
 	}
 	return b.String()
 }

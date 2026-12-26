@@ -16,6 +16,7 @@ import (
 type EditorState struct {
 	Manifest      *manifest.ImageManifest
 	Plan          *manifest.InstallPlan
+	BaseLayout    string
 	Fixture       *probe.Fixture
 	StorageGraph  *partitioner.StorageGraph
 	SelectedDisk  int
@@ -42,6 +43,10 @@ func NewEditorState(m *manifest.ImageManifest, p *manifest.InstallPlan, fix *pro
 			HostRAMMB:  fix.HostRAMMB,
 		}
 	}
+	baseLayout := p.Layout
+	if baseLayout == "" || baseLayout == "custom" {
+		baseLayout = m.DefaultLayout
+	}
 	sg, err := partitioner.Compile(m, p, fix)
 	if err != nil {
 		return nil, err
@@ -49,19 +54,26 @@ func NewEditorState(m *manifest.ImageManifest, p *manifest.InstallPlan, fix *pro
 	return &EditorState{
 		Manifest:     m,
 		Plan:         p,
+		BaseLayout:   baseLayout,
 		Fixture:      fix,
 		StorageGraph: sg,
 		StatusMsg:    "Ready",
 	}, nil
 }
 
-// HandleKey processes a single editor command key (j/k/down/up/a/e/t/k_toggle/d/m/v).
-func (st *EditorState) HandleKey(key string) error {
+// HandleKey processes a single editor command (navigation, resize, add, delete, edit, tail, mirror, preview).
+func (st *EditorState) HandleKey(raw string) error {
 	if st.StorageGraph == nil || len(st.StorageGraph.Disks) == 0 {
 		return manifest.NewExitError(manifest.ExitValidation, "no disks loaded in editor")
 	}
+	fields := strings.Fields(strings.TrimSpace(raw))
+	if len(fields) == 0 {
+		return nil
+	}
+	cmd := strings.ToLower(fields[0])
+	args := fields[1:]
 	d := &st.StorageGraph.Disks[st.SelectedDisk]
-	switch strings.ToLower(strings.TrimSpace(key)) {
+	switch cmd {
 	case "down", "j":
 		if st.SelectedRow+1 < len(d.Partitions) {
 			st.SelectedRow++
@@ -72,27 +84,85 @@ func (st *EditorState) HandleKey(key string) error {
 			st.SelectedRow--
 		}
 		return nil
-	case "t":
-		return st.carveTailTank()
-	case "a":
-		return st.addPartition(d)
+	case "r", "resize":
+		if len(args) == 0 {
+			st.StatusMsg = "Usage: r <size> (e.g. r 128G, r 512M, r 25%, r remainder)"
+			return nil
+		}
+		return st.resizeSelected(args[0])
+	case "a", "add":
+		return st.addPartitionArgs(args)
 	case "e":
 		return st.cycleSelectedType(d)
+	case "fs":
+		if len(args) == 0 {
+			st.StatusMsg = "Usage: fs <ext4|xfs|btrfs|zfs|zroot|swap|vfat|raw>"
+			return nil
+		}
+		return st.setSelectedFS(args[0])
+	case "l", "label":
+		if len(args) == 0 {
+			st.StatusMsg = "Usage: l <label>"
+			return nil
+		}
+		return st.setSelectedLabel(args[0])
+	case "mp", "mount":
+		if len(args) == 0 {
+			st.StatusMsg = "Usage: mp </path|->"
+			return nil
+		}
+		return st.setSelectedMount(args[0])
+	case "u":
+		return st.moveSelected(-1)
+	case "w":
+		return st.moveSelected(1)
+	case "move":
+		if len(args) > 0 && strings.EqualFold(args[0], "up") {
+			return st.moveSelected(-1)
+		}
+		return st.moveSelected(1)
+	case "t":
+		if len(args) > 0 {
+			return st.setTailMode(args[0])
+		}
+		return st.carveTailTank()
+	case "tail":
+		if len(args) == 0 {
+			st.StatusMsg = "Usage: tail <zfs|btrfs|ext4|xfs|raw|none>"
+			return nil
+		}
+		return st.setTailMode(args[0])
+	case "swap":
+		if len(args) == 0 {
+			st.StatusMsg = "Usage: swap <GB> (0 to remove)"
+			return nil
+		}
+		return st.setQuickSwapGB(args[0])
+	case "root":
+		if len(args) == 0 {
+			st.StatusMsg = "Usage: root <GB>"
+			return nil
+		}
+		return st.setQuickRootGB(args[0])
 	case "k":
 		return st.toggleSelectedAction(d)
-	case "d":
+	case "d", "delete":
 		return st.deleteSelected(d)
-	case "m":
+	case "m", "mirror":
 		return st.cloneToPeers()
-	case "v":
+	case "reset":
+		return st.resetToPreset()
+	case "v", "preview":
 		return st.buildPreview()
 	default:
-		st.StatusMsg = fmt.Sprintf("Unknown key: %q", key)
+		st.StatusMsg = fmt.Sprintf("Unknown command: %q", raw)
 		return nil
 	}
 }
 
 func (st *EditorState) carveTailTank() error {
+	st.Plan.Layout = st.BaseLayout
+	st.Plan.PartitionTable = nil
 	st.Plan.TailReserve = &manifest.TailReserve{Mode: "zfs-pool", PoolName: "tank", SizeSpec: "remainder"}
 	sg, err := partitioner.Compile(st.Manifest, st.Plan, st.Fixture)
 	if err != nil {
@@ -104,20 +174,17 @@ func (st *EditorState) carveTailTank() error {
 	return nil
 }
 
-func (st *EditorState) addPartition(d *partitioner.DiskSpec) error {
-	nextNum := len(d.Partitions) + 1
-	d.Partitions = append(d.Partitions, partitioner.PartitionSpec{
-		Number:              nextNum,
-		Label:               fmt.Sprintf("%s_part_%d", st.Manifest.Branding.LabelPrefix, nextNum),
-		TypeGUID:            "0fc63daf-8483-4772-8e79-3d69d8477de4",
-		Action:              "create",
-		SizeExpr:            "fixed:16384MiB",
-		ResolvedSectorCount: 16384 * sectorsPerMiB,
-		FSType:              "ext4",
-		Role:                "data",
-	})
-	st.SelectedRow = len(d.Partitions) - 1
-	st.StatusMsg = fmt.Sprintf("Added partition p%d (16 GiB ext4)", nextNum)
+func (st *EditorState) resetToPreset() error {
+	st.Plan.Layout = st.BaseLayout
+	st.Plan.PartitionTable = nil
+	sg, err := partitioner.Compile(st.Manifest, st.Plan, st.Fixture)
+	if err != nil {
+		st.StatusMsg = err.Error()
+		return err
+	}
+	st.StorageGraph = sg
+	st.SelectedRow = 0
+	st.StatusMsg = fmt.Sprintf("Reset to %s guided preset", st.BaseLayout)
 	return nil
 }
 
@@ -125,33 +192,29 @@ func (st *EditorState) cycleSelectedType(d *partitioner.DiskSpec) error {
 	if st.SelectedRow >= len(d.Partitions) {
 		return nil
 	}
-	pt := &d.Partitions[st.SelectedRow]
+	parts := clonePartitions(d.Partitions)
+	pt := &parts[st.SelectedRow]
 	switch pt.FSType {
 	case "ext4":
-		pt.FSType = "btrfs"
-		pt.Role = "root"
+		pt.FSType, pt.TypeGUID, pt.Role = "btrfs", guidLinuxFS, "data"
 	case "btrfs":
-		pt.FSType = ""
-		pt.TypeGUID = "bf01"
-		pt.Role = "zfs"
+		pt.FSType, pt.TypeGUID, pt.Role, pt.MountPoint = "", guidZFS, "zfs", ""
 	case "":
-		pt.FSType = "swap"
-		pt.TypeGUID = "0657fd6d-a4ab-43c4-84e5-0933c84b4f4f"
-		pt.Role = "swap"
+		pt.FSType, pt.TypeGUID, pt.Role, pt.MountPoint = "swap", guidSwap, "swap", ""
+	case "swap":
+		pt.FSType, pt.TypeGUID, pt.Role = "xfs", guidLinuxFS, "data"
 	default:
-		pt.FSType = "ext4"
-		pt.TypeGUID = "0fc63daf-8483-4772-8e79-3d69d8477de4"
-		pt.Role = "data"
+		pt.FSType, pt.TypeGUID, pt.Role = "ext4", guidLinuxFS, "data"
 	}
-	st.StatusMsg = fmt.Sprintf("Updated p%d type -> %s/%s", pt.Number, pt.FSType, pt.Role)
-	return nil
+	return st.commitParts(parts, st.SelectedRow, fmt.Sprintf("Updated p%d type -> %s/%s", st.SelectedRow+1, pt.FSType, pt.Role))
 }
 
 func (st *EditorState) toggleSelectedAction(d *partitioner.DiskSpec) error {
 	if st.SelectedRow >= len(d.Partitions) {
 		return nil
 	}
-	pt := &d.Partitions[st.SelectedRow]
+	parts := clonePartitions(d.Partitions)
+	pt := &parts[st.SelectedRow]
 	switch pt.Action {
 	case "preserve":
 		pt.Action = "mount-keep"
@@ -160,24 +223,21 @@ func (st *EditorState) toggleSelectedAction(d *partitioner.DiskSpec) error {
 	default:
 		pt.Action = "preserve"
 	}
-	st.StatusMsg = fmt.Sprintf("Toggled p%d action -> %s", pt.Number, pt.Action)
-	return nil
+	return st.commitParts(parts, st.SelectedRow, fmt.Sprintf("Toggled p%d action -> %s", st.SelectedRow+1, pt.Action))
 }
 
 func (st *EditorState) deleteSelected(d *partitioner.DiskSpec) error {
 	if len(d.Partitions) == 0 || st.SelectedRow >= len(d.Partitions) {
 		return nil
 	}
-	removed := d.Partitions[st.SelectedRow].Number
-	d.Partitions = append(d.Partitions[:st.SelectedRow], d.Partitions[st.SelectedRow+1:]...)
-	for i := range d.Partitions {
-		d.Partitions[i].Number = i + 1
+	parts := clonePartitions(d.Partitions)
+	removed := parts[st.SelectedRow].Number
+	parts = append(parts[:st.SelectedRow], parts[st.SelectedRow+1:]...)
+	nextRow := st.SelectedRow
+	if nextRow >= len(parts) && nextRow > 0 {
+		nextRow--
 	}
-	if st.SelectedRow >= len(d.Partitions) && st.SelectedRow > 0 {
-		st.SelectedRow--
-	}
-	st.StatusMsg = fmt.Sprintf("Deleted partition p%d", removed)
-	return nil
+	return st.commitParts(parts, nextRow, fmt.Sprintf("Deleted partition p%d", removed))
 }
 
 func (st *EditorState) cloneToPeers() error {
@@ -187,9 +247,18 @@ func (st *EditorState) cloneToPeers() error {
 	}
 	var all []string
 	for _, fd := range st.Fixture.Disks {
-		all = append(all, fd.Path)
+		if !fd.BootMedium {
+			all = append(all, fd.Path)
+		}
+	}
+	if len(all) < 2 {
+		st.StatusMsg = "No non-boot peer disks available to clone"
+		return nil
 	}
 	st.Plan.Disks.System = all
+	if st.Plan.Layout == "custom" && len(st.Plan.PartitionTable) > 0 {
+		st.Plan.PartitionTable[0].CloneTo = all[1:]
+	}
 	sg, err := partitioner.Compile(st.Manifest, st.Plan, st.Fixture)
 	if err != nil {
 		st.StatusMsg = err.Error()
@@ -213,6 +282,9 @@ func (st *EditorState) buildPreview() error {
 	for _, zp := range ep.StorageGraph.ZfsPools {
 		fmt.Fprintf(&b, "zpool %s (%s): %s\n", zp.PoolName, zp.Topology, strings.Join(zp.Vdevs, ", "))
 	}
+	for _, sv := range ep.StorageGraph.BtrfsSubvols {
+		fmt.Fprintf(&b, "btrfs subvol %s -> %s (%s)\n", sv.Name, sv.MountPoint, sv.Device)
+	}
 	st.PreviewText = b.String()
 	st.StatusMsg = "Preview updated"
 	return nil
@@ -222,13 +294,16 @@ func (st *EditorState) buildPreview() error {
 func (st *EditorState) Render() string {
 	d := st.StorageGraph.Disks[st.SelectedDisk]
 	var b strings.Builder
-	fmt.Fprintf(&b, "╭─ Myelin Partition Editor ─── %s (%s GPT, 1 MiB aligned) ─╮\n", d.Path, formatSize(d.SizeMB))
+	fmt.Fprintf(&b, "╭─ Myelin Partition Editor ─── %s (%s GPT, layout=%s, free=%s) ─╮\n",
+		d.Path, formatSize(d.SizeMB), st.Plan.Layout, formatSize(diskFreeMB(d)))
 	fmt.Fprintf(&b, "│ %s\n", RenderPartitionBar(d, 72))
 	b.WriteString("│\n")
 	b.WriteString(renderExtentTable(d, st.SelectedRow))
 	b.WriteString("│\n")
-	b.WriteString("│ [a] Add in gap  [e] Edit extent  [t] Carve tail ZFS tank  [k] Keep/Mount\n")
-	b.WriteString("│ [d] Delete      [m] Clone to mirror disk  [v] Preview sfdisk/zpool  [q] Quit\n")
+	b.WriteString("│ [j/up] Select   [r <sz>] Resize     [a [sz fs mp]] Add    [d] Delete\n")
+	b.WriteString("│ [e/fs] Type/FS  [l <lbl>] Label     [mp </path>] Mount    [u/w] Move up/dn\n")
+	b.WriteString("│ [t] Carve tail ZFS tank  [tail <zfs|btrfs|ext4|xfs|raw|none>]  [swap/root <GB>]\n")
+	b.WriteString("│ [k] Keep/Mount  [m] Clone to mirror disk  [v] Preview sfdisk/zpool  [reset] [q] Done\n")
 	fmt.Fprintf(&b, "╰─ Status: %s ─╯\n", st.StatusMsg)
 	if st.PreviewText != "" {
 		b.WriteString("\n" + st.PreviewText)
@@ -238,7 +313,10 @@ func (st *EditorState) Render() string {
 
 // RunInteractive runs a line-oriented interactive loop safe for serial/SSH consoles.
 func RunInteractive(in io.Reader, out io.Writer, st *EditorState) error {
-	sc := bufio.NewScanner(in)
+	return runInteractiveScanner(bufio.NewScanner(in), out, st)
+}
+
+func runInteractiveScanner(sc *bufio.Scanner, out io.Writer, st *EditorState) error {
 	for {
 		fmt.Fprint(out, st.Render())
 		fmt.Fprint(out, "myelin> ")
@@ -246,9 +324,52 @@ func RunInteractive(in io.Reader, out io.Writer, st *EditorState) error {
 			return nil
 		}
 		cmd := strings.TrimSpace(sc.Text())
-		if cmd == "q" || cmd == "quit" {
+		low := strings.ToLower(cmd)
+		if low == "q" || low == "quit" || low == "done" || low == "apply" {
 			return nil
 		}
+		cmd = promptMissingArg(sc, out, cmd)
 		_ = st.HandleKey(cmd)
 	}
+}
+
+func promptMissingArg(sc *bufio.Scanner, out io.Writer, cmd string) string {
+	switch strings.ToLower(cmd) {
+	case "r", "resize":
+		fmt.Fprint(out, "New size (e.g. 64G, 512M, 25%, remainder): ")
+		if arg := readLine(sc); arg != "" {
+			return "r " + arg
+		}
+	case "fs":
+		fmt.Fprint(out, "Filesystem (ext4|xfs|btrfs|zfs|zroot|swap|vfat|raw): ")
+		if arg := readLine(sc); arg != "" {
+			return "fs " + arg
+		}
+	case "l", "label":
+		fmt.Fprint(out, "Partition label: ")
+		if arg := readLine(sc); arg != "" {
+			return "l " + arg
+		}
+	case "mp", "mount":
+		fmt.Fprint(out, "Mount point (e.g. /var/log, /srv, or - for none): ")
+		if arg := readLine(sc); arg != "" {
+			return "mp " + arg
+		}
+	case "tail":
+		fmt.Fprint(out, "Tail remainder mode (zfs|btrfs|ext4|xfs|raw|none): ")
+		if arg := readLine(sc); arg != "" {
+			return "tail " + arg
+		}
+	case "swap":
+		fmt.Fprint(out, "Swap size in GiB (0 to remove): ")
+		if arg := readLine(sc); arg != "" {
+			return "swap " + arg
+		}
+	case "root":
+		fmt.Fprint(out, "System root size in GiB: ")
+		if arg := readLine(sc); arg != "" {
+			return "root " + arg
+		}
+	}
+	return cmd
 }
