@@ -223,13 +223,28 @@ func buildSnapshotOrRootPartitions(prefix string, p *manifest.InstallPlan, diskM
 		if p.TailReserve != nil && p.TailReserve.Mode != "" {
 			mode = p.TailReserve.Mode
 		}
-		if mode == "zfs-pool" {
-			parts = append(parts, PartitionSpec{Number: nextNum, Label: prefix + "_zfs_1", TypeGUID: zfsTypeShort, Action: "create", SizeExpr: "remainder", Role: "zfs"})
-		} else if mode == "raw-partition" {
-			parts = append(parts, PartitionSpec{Number: nextNum, Label: prefix + "_raw_1", TypeGUID: linuxFSGUID, Action: "create", SizeExpr: "remainder", Role: "raw"})
+		if tailPart, ok := buildTailPartition(prefix, nextNum, mode); ok {
+			parts = append(parts, tailPart)
 		}
 	}
 	return parts
+}
+
+func buildTailPartition(prefix string, num int, mode string) (PartitionSpec, bool) {
+	switch mode {
+	case "", "zfs-pool":
+		return PartitionSpec{Number: num, Label: prefix + "_zfs_1", TypeGUID: zfsTypeShort, Action: "create", SizeExpr: "remainder", Role: "zfs"}, true
+	case "btrfs-data":
+		return PartitionSpec{Number: num, Label: prefix + "_tank_1", TypeGUID: linuxFSGUID, Action: "create", SizeExpr: "remainder", FSType: "btrfs", MountPoint: "/mnt/tank", Role: "data"}, true
+	case "ext4-data":
+		return PartitionSpec{Number: num, Label: prefix + "_tank_1", TypeGUID: linuxFSGUID, Action: "create", SizeExpr: "remainder", FSType: "ext4", MountPoint: "/mnt/tank", Role: "data"}, true
+	case "xfs-data":
+		return PartitionSpec{Number: num, Label: prefix + "_tank_1", TypeGUID: linuxFSGUID, Action: "create", SizeExpr: "remainder", FSType: "xfs", MountPoint: "/mnt/tank", Role: "data"}, true
+	case "raw-partition":
+		return PartitionSpec{Number: num, Label: prefix + "_raw_1", TypeGUID: linuxFSGUID, Action: "create", SizeExpr: "remainder", Role: "raw"}, true
+	default:
+		return PartitionSpec{}, false
+	}
 }
 
 func applyTailReserve(spec *DiskSpec, prefix string, tr *manifest.TailReserve, diskMB int64) {
@@ -240,16 +255,15 @@ func applyTailReserve(spec *DiskSpec, prefix string, tr *manifest.TailReserve, d
 	if last.SizeExpr == "remainder" {
 		last.SizeExpr = fixedExpr(8192)
 	}
-	role, tguid, lbl := "zfs", zfsTypeShort, prefix+"_zfs_1"
-	if tr.Mode == "raw-partition" {
-		role, tguid, lbl = "raw", linuxFSGUID, prefix+"_raw_1"
+	if tailPart, ok := buildTailPartition(prefix, len(spec.Partitions)+1, tr.Mode); ok {
+		spec.Partitions = append(spec.Partitions, tailPart)
 	}
-	spec.Partitions = append(spec.Partitions, PartitionSpec{
-		Number: len(spec.Partitions) + 1, Label: lbl, TypeGUID: tguid, Action: "create", SizeExpr: "remainder", Role: role,
-	})
 }
 
 func computeSwapMB(p *manifest.InstallPlan, ramMB int, diskMB int64, useTail bool) int64 {
+	if p.Disks.SwapGB < 0 {
+		return 0
+	}
 	if p.Disks.SwapGB > 0 {
 		return int64(p.Disks.SwapGB) * 1024
 	}
@@ -290,6 +304,18 @@ func compileCustom(m *manifest.ImageManifest, p *manifest.InstallPlan, fix *prob
 		}
 		sg.Disks = append(sg.Disks, ds)
 		sg.SfdiskScripts[ds.Path] = renderSfdisk(ds)
+		for _, peerPath := range cd.CloneTo {
+			peerDisk, ok := fix.FindDisk(peerPath)
+			if !ok {
+				return nil, manifest.NewExitError(manifest.ExitSafetyRefuse, "Refused: custom clone target %s not found", peerPath)
+			}
+			peerSpec, err := cloneDiskSpec(ds, peerDisk)
+			if err != nil {
+				return nil, err
+			}
+			sg.Disks = append(sg.Disks, peerSpec)
+			sg.SfdiskScripts[peerSpec.Path] = renderSfdisk(peerSpec)
+		}
 	}
 	wireLogicalLayers(sg, m, p)
 	return sg, validateTopology(sg)
@@ -364,11 +390,14 @@ func validateDiskGeometry(m *manifest.ImageManifest, layout string, d *DiskSpec,
 		}
 		spans = append(spans, span{pt.Number, pt.ResolvedStartSector, end})
 		sizeMB := pt.ResolvedSectorCount / sectorsPerMiB
-		if pt.MountPoint == "/" && layout != "uki-compact" && layout != "uki-dual-esp" {
+		if (pt.MountPoint == "/" || pt.Role == "zroot") && layout != "uki-compact" && layout != "uki-dual-esp" {
 			needMB := int64(m.InstalledSizeMB + 512)
 			if sizeMB < needMB {
 				return manifest.NewExitError(manifest.ExitSafetyRefuse, "Capacity refusal: root partition %s (%d MiB) is smaller than required installedSizeMB + 512 MiB (%d MiB)", partPath(d.Path, pt.Number), sizeMB, needMB)
 			}
+		}
+		if (pt.Role == "esp" || strings.EqualFold(pt.TypeGUID, efiTypeGUID)) && sizeMB < 256 {
+			return manifest.NewExitError(manifest.ExitSafetyRefuse, "Capacity refusal: EFI partition %s (%d MiB) is smaller than minimum 256 MiB", partPath(d.Path, pt.Number), sizeMB)
 		}
 	}
 	sort.Slice(spans, func(i, j int) bool { return spans[i].start < spans[j].start })
@@ -400,7 +429,7 @@ func cloneDiskSpec(src DiskSpec, peer probe.DiskDevice) (DiskSpec, error) {
 
 func wireLogicalLayers(sg *StorageGraph, m *manifest.ImageManifest, p *manifest.InstallPlan) {
 	var zrootVdevs, tankVdevs []string
-	for _, d := range sg.Disks {
+	for idx, d := range sg.Disks {
 		for _, pt := range d.Partitions {
 			pp := partPath(d.Path, pt.Number)
 			switch pt.Role {
@@ -412,6 +441,9 @@ func wireLogicalLayers(sg *StorageGraph, m *manifest.ImageManifest, p *manifest.
 				if p.Encryption != nil && p.Encryption.LUKS2 {
 					sg.LUKS = append(sg.LUKS, LuksSpec{Name: "cryptswap", Source: pp, TPM2: false, HeaderOverheadMiB: luksOverheadMiB, EphemeralCryptSwap: true})
 				}
+			}
+			if idx == 0 && pt.MountPoint != "" && pt.Action != "preserve" {
+				sg.Mounts = append(sg.Mounts, MountSpec{Device: pp, MountPoint: pt.MountPoint, FSType: pt.FSType})
 			}
 			if pt.FSType == "btrfs" && pt.MountPoint == "/" {
 				stateSub := "@var_lib_" + m.Branding.StateDirName

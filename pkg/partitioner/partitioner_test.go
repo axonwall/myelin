@@ -52,3 +52,34 @@ func TestCustomRejectsDualRemainderAndTinyRoot(t *testing.T) {
 		t.Fatalf("expected exit 3 for undersized root, got %v", err)
 	}
 }
+
+func TestBtrfsAndZbmTailModesAndSwapDisable(t *testing.T) {
+	mEl, _ := manifest.LoadManifest("../../testdata/eluvixos-server.yaml")
+	fix1t, _ := probe.LoadFixture("../../testdata/probe-empty-1t.json")
+
+	// Btrfs default on 1T -> EFI + 64G Btrfs + 16G swap + remainder ZFS tank
+	pDefault, _ := manifest.LoadInstallPlan("../../testdata/btrfs-default-1t.yaml")
+	sgDef, err := Compile(mEl, pDefault, fix1t)
+	if err != nil {
+		t.Fatalf("btrfs default failed: %v", err)
+	}
+	if len(sgDef.Disks[0].Partitions) != 4 || sgDef.Disks[0].Partitions[3].Role != "zfs" {
+		t.Fatalf("expected 4 partitions ending in zfs tank, got %+v", sgDef.Disks[0].Partitions)
+	}
+
+	// Btrfs with btrfs-data tail and disabled swap (-1)
+	pBtrfsTail := *pDefault
+	pBtrfsTail.Disks.SwapGB = -1
+	pBtrfsTail.TailReserve = &manifest.TailReserve{Mode: "btrfs-data", SizeSpec: "remainder"}
+	sgBT, err := Compile(mEl, &pBtrfsTail, fix1t)
+	if err != nil {
+		t.Fatalf("btrfs-data tail failed: %v", err)
+	}
+	if len(sgBT.Disks[0].Partitions) != 3 {
+		t.Fatalf("expected 3 partitions (no swap), got %d", len(sgBT.Disks[0].Partitions))
+	}
+	tail := sgBT.Disks[0].Partitions[2]
+	if tail.FSType != "btrfs" || tail.MountPoint != "/mnt/tank" {
+		t.Fatalf("expected btrfs /mnt/tank tail, got %+v", tail)
+	}
+}
