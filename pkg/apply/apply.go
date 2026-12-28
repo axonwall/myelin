@@ -59,6 +59,7 @@ type Options struct {
 	DryRun        bool
 	NativeMode    bool
 	JSONEvents    bool
+	AllowedDisks  []string
 	Runner        Runner
 	Out           io.Writer
 }
@@ -172,6 +173,9 @@ func prepareTarget(ctx context.Context, opts Options) (string, func(), error) {
 
 func applyPartitions(ctx context.Context, opts Options, targetOverride string) error {
 	sg := opts.ExecutionPlan.StorageGraph
+	if err := validateDiskAllowlist(sg, opts.AllowedDisks); err != nil {
+		return err
+	}
 	for _, d := range sg.Disks {
 		dev := d.Path
 		if targetOverride != "" {
@@ -190,6 +194,22 @@ func applyPartitions(ctx context.Context, opts Options, targetOverride string) e
 		}
 		_, _ = opts.Runner.Run(ctx, "", "partprobe", dev)
 		_, _ = opts.Runner.Run(ctx, "", "udevadm", "settle")
+	}
+	return nil
+}
+
+func validateDiskAllowlist(sg *partitioner.StorageGraph, allowed []string) error {
+	if len(allowed) == 0 {
+		return nil
+	}
+	allowSet := make(map[string]struct{}, len(allowed))
+	for _, d := range allowed {
+		allowSet[strings.TrimSpace(d)] = struct{}{}
+	}
+	for _, d := range sg.Disks {
+		if _, ok := allowSet[d.Path]; !ok {
+			return manifest.NewExitError(manifest.ExitSafetyRefuse, "Refused: target disk %s is not in allowed disks list", d.Path)
+		}
 	}
 	return nil
 }

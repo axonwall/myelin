@@ -38,9 +38,17 @@ type StateRecord struct {
 
 // Manager coordinates staging, transition, commit-confirm, and rollback.
 type Manager struct {
-	KexecLoad   func(kernelFd, initrdFd int, cmdline string, flags uintptr) error
-	Reboot      func(cmd int) error
-	HealthCheck func() error
+	KexecLoad     func(kernelFd, initrdFd int, cmdline string, flags uintptr) error
+	Reboot        func(cmd int) error
+	HealthCheck   func() error
+	HealthTimeout time.Duration
+}
+
+func (m *Manager) healthTimeout() time.Duration {
+	if m.HealthTimeout > 0 {
+		return m.HealthTimeout
+	}
+	return time.Duration(HealthTimeoutSec) * time.Second
 }
 
 // DefaultManager returns a Manager backed by real Linux syscalls.
@@ -139,7 +147,7 @@ func (m *Manager) Commit(rec *StateRecord) error {
 		return manifest.NewExitError(manifest.ExitRuntimeError, "refusing commit: host stage is %s (must be PENDING_COMMIT)", rec.Stage)
 	}
 	if m.HealthCheck != nil {
-		if err := m.HealthCheck(); err != nil {
+		if err := m.runHealthCheck(); err != nil {
 			return manifest.NewExitError(manifest.ExitRuntimeError, "commit health gate failed: %v", err)
 		}
 	}
@@ -154,6 +162,22 @@ func (m *Manager) Commit(rec *StateRecord) error {
 	rec.Stage = StageCommitted
 	rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 	return nil
+}
+
+func (m *Manager) runHealthCheck() error {
+	timeout := m.healthTimeout()
+	done := make(chan error, 1)
+	go func() {
+		done <- m.HealthCheck()
+	}()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case err := <-done:
+		return err
+	case <-timer.C:
+		return manifest.NewExitError(manifest.ExitRuntimeError, "health check timed out after %s", timeout)
+	}
 }
 
 // Rollback restores previousTarget and clears any pending/staged target.
