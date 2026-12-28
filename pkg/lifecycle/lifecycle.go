@@ -10,6 +10,13 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+const (
+	// HealthTimeoutSec is the default commit health-gate timeout in seconds.
+	HealthTimeoutSec = 180
+	// MaxConsecutiveKexec is the default cap on consecutive kexec transitions before forcing a warm boot.
+	MaxConsecutiveKexec = 5
+)
+
 // HostBootState captures the running host state used by ClassifyTransition.
 type HostBootState struct {
 	Version               string   `json:"version" yaml:"version"`
@@ -153,7 +160,7 @@ func collectWarmReasons(state HostBootState, upd UpdateSpec) []string {
 	}
 	maxK := state.MaxConsecutiveKexec
 	if maxK <= 0 {
-		maxK = 5
+		maxK = MaxConsecutiveKexec
 	}
 	if state.ConsecutiveKexecCount >= maxK {
 		r = append(r, "consecutiveKexecLimitReached")
