@@ -19,7 +19,7 @@ import (
 	"github.com/axonwall/myelin/pkg/tui"
 )
 
-const version = "0.1.0"
+var version = "0.4.0"
 
 func main() {
 	if os.Getpid() == 1 {
@@ -142,10 +142,22 @@ func runApply(args []string) error {
 	flags, err := parseFlags(args, map[string]bool{
 		"--manifest": true, "--config": true, "--probe-fixture": true,
 		"--artifact-dir": true, "--pubkey": true, "--target-image": true,
+		"--allowed-disks": true, "--require-allowed-disks": false,
 		"--force-wipe": false, "--dry-run": false, "--json": false, "--native": false,
 	})
 	if err != nil {
 		return err
+	}
+	allowedDisks := resolveAllowedDisks(
+		flags["--allowed-disks"],
+		os.Getenv("MYELIN_ALLOWED_DISKS"),
+		readProcCmdline(),
+	)
+	if flags["--require-allowed-disks"] == "true" && len(allowedDisks) == 0 {
+		return manifest.NewExitError(
+			manifest.ExitSafetyRefuse,
+			"Refused: --require-allowed-disks is set but no allowed disks were provided (use --allowed-disks, MYELIN_ALLOWED_DISKS, or myelin.allowed_disks=)",
+		)
 	}
 	m, err := manifest.LoadManifest(flags["--manifest"])
 	if err != nil {
@@ -176,6 +188,7 @@ func runApply(args []string) error {
 		DryRun:        flags["--dry-run"] == "true",
 		NativeMode:    flags["--native"] == "true",
 		JSONEvents:    flags["--json"] == "true",
+		AllowedDisks:  allowedDisks,
 	})
 }
 
@@ -217,6 +230,8 @@ func runWizard(args []string) error {
 		"--manifest": true, "--preset-dir": true, "--artifact-dir": true,
 		"--pubkey": true, "--target-image": true, "--autoinstall-preset": true,
 		"--target-disk": true, "--yes": false,
+		"--preset-pubkey": true, "--sig": true,
+		"--require-signed": false, "--allow-unsigned-lab": false,
 	})
 	if err != nil {
 		return err
@@ -225,7 +240,25 @@ func runWizard(args []string) error {
 	if err != nil {
 		return err
 	}
-	presets, err := preset.LoadPresetsFromDir(flags["--preset-dir"])
+	pubKey := resolvePresetPubKey(flags["--preset-pubkey"])
+	isUnattended := strings.TrimSpace(flags["--autoinstall-preset"]) != ""
+	requireSigned := flags["--require-signed"] == "true" || isUnattended
+	allowUnsignedLab := flags["--allow-unsigned-lab"] == "true"
+	shouldVerify := strings.TrimSpace(flags["--preset-pubkey"]) != "" ||
+		strings.TrimSpace(flags["--sig"]) != "" ||
+		pubKey != "" ||
+		requireSigned
+
+	var presets []*preset.InstallPreset
+	if shouldVerify {
+		presets, err = preset.LoadPresetsFromDirVerified(flags["--preset-dir"], preset.SignatureVerifyOptions{
+			PubKeyPEMPath:    pubKey,
+			SigPath:          flags["--sig"],
+			AllowUnsignedLab: allowUnsignedLab,
+		})
+	} else {
+		presets, err = preset.LoadPresetsFromDir(flags["--preset-dir"])
+	}
 	if err != nil {
 		return err
 	}
@@ -243,24 +276,58 @@ func runWizard(args []string) error {
 
 func runPreset(args []string) error {
 	if len(args) < 2 {
-		return manifest.NewExitError(manifest.ExitValidation, "Usage: myelin preset <validate|list> <file-or-dir>")
+		return manifest.NewExitError(manifest.ExitValidation, "Usage: myelin preset <validate|inspect|list> <file-or-dir> [--preset-pubkey <pem>] [--sig <file>] [--require-signed] [--allow-unsigned-lab]")
 	}
-	switch args[0] {
-	case "validate":
-		pr, err := preset.LoadPreset(args[1])
+	sub := args[0]
+	flags, positional, err := parseFlagsAndArgs(args[1:], map[string]bool{
+		"--preset-pubkey": true, "--sig": true, "--require-signed": false, "--allow-unsigned-lab": false,
+	})
+	if err != nil {
+		return err
+	}
+	if len(positional) != 1 {
+		return manifest.NewExitError(manifest.ExitValidation, "Usage: myelin preset <validate|inspect|list> <file-or-dir> [--preset-pubkey <pem>] [--sig <file>] [--require-signed] [--allow-unsigned-lab]")
+	}
+	target := positional[0]
+	shouldVerify := strings.TrimSpace(flags["--preset-pubkey"]) != "" ||
+		strings.TrimSpace(flags["--sig"]) != "" ||
+		flags["--require-signed"] == "true"
+	verifyOpts := preset.SignatureVerifyOptions{
+		PresetPath:       target,
+		SigPath:          flags["--sig"],
+		PubKeyPEMPath:    resolvePresetPubKey(flags["--preset-pubkey"]),
+		AllowUnsignedLab: flags["--allow-unsigned-lab"] == "true",
+	}
+
+	switch sub {
+	case "validate", "inspect":
+		var pr *preset.InstallPreset
+		if shouldVerify {
+			pr, err = preset.LoadPresetVerified(verifyOpts)
+		} else {
+			pr, err = preset.LoadPreset(target)
+		}
 		if err != nil {
 			return err
+		}
+		if sub == "inspect" {
+			return printJSON(pr)
 		}
 		fmt.Printf("OK: preset valid (id=%s, layout=%s, title=%s)\n", pr.Metadata.ID, pr.Plan.Layout, pr.Metadata.Title)
 		return nil
 	case "list":
-		list, err := preset.LoadPresetsFromDir(args[1])
+		var list []*preset.InstallPreset
+		if shouldVerify {
+			list, err = preset.LoadPresetsFromDirVerified(target, verifyOpts)
+		} else {
+			list, err = preset.LoadPresetsFromDir(target)
+		}
 		if err != nil {
 			return err
 		}
 		return printJSON(list)
 	default:
-		return manifest.NewExitError(manifest.ExitValidation, "Usage: myelin preset <validate|list> <file-or-dir>")
+		return manifest.NewExitError(manifest.ExitValidation, "Usage: myelin preset <validate|inspect|list> <file-or-dir> [--preset-pubkey <pem>] [--sig <file>] [--require-signed] [--allow-unsigned-lab]")
 	}
 }
 
@@ -518,6 +585,83 @@ func parseFlags(args []string, spec map[string]bool) (map[string]string, error) 
 		out[tok] = args[i]
 	}
 	return out, nil
+}
+
+func parseFlagsAndArgs(args []string, spec map[string]bool) (map[string]string, []string, error) {
+	out := make(map[string]string)
+	var positional []string
+	for i := 0; i < len(args); i++ {
+		tok := args[i]
+		if !strings.HasPrefix(tok, "-") {
+			positional = append(positional, tok)
+			continue
+		}
+		takesVal, ok := spec[tok]
+		if !ok {
+			return nil, nil, manifest.NewExitError(manifest.ExitValidation, "Error: unknown flag: %s", tok)
+		}
+		if !takesVal {
+			out[tok] = "true"
+			continue
+		}
+		if i+1 >= len(args) {
+			return nil, nil, manifest.NewExitError(manifest.ExitValidation, "Error: flag %s requires a value", tok)
+		}
+		i++
+		out[tok] = args[i]
+	}
+	return out, positional, nil
+}
+
+func parseCSVList(raw string) []string {
+	var out []string
+	for _, tok := range strings.Split(raw, ",") {
+		if trimmed := strings.TrimSpace(tok); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
+}
+
+func resolveAllowedDisks(flagVal, envVal, cmdline string) []string {
+	if strings.TrimSpace(flagVal) != "" {
+		return parseCSVList(flagVal)
+	}
+	if strings.TrimSpace(envVal) != "" {
+		return parseCSVList(envVal)
+	}
+	if cmdVal := extractCmdlineArg(cmdline, "myelin.allowed_disks"); cmdVal != "" {
+		return parseCSVList(cmdVal)
+	}
+	return nil
+}
+
+func resolvePresetPubKey(flagVal string) string {
+	if v := strings.TrimSpace(flagVal); v != "" {
+		return v
+	}
+	if v := strings.TrimSpace(os.Getenv("MYELIN_PRESET_PUBKEY")); v != "" {
+		return v
+	}
+	if _, err := os.Stat(preset.DefaultPresetPubKeyPath); err == nil {
+		return preset.DefaultPresetPubKeyPath
+	}
+	return ""
+}
+
+func readProcCmdline() string {
+	b, _ := os.ReadFile("/proc/cmdline")
+	return string(b)
+}
+
+func extractCmdlineArg(cmdline, key string) string {
+	pfx := key + "="
+	for _, tok := range strings.Fields(cmdline) {
+		if strings.HasPrefix(tok, pfx) {
+			return strings.TrimPrefix(tok, pfx)
+		}
+	}
+	return ""
 }
 
 func printJSON(v any) error {

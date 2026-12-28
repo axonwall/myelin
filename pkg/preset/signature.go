@@ -7,10 +7,15 @@ import (
 	"encoding/pem"
 	"errors"
 	"os"
+	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/axonwall/myelin/pkg/manifest"
 )
+
+// DefaultPresetPubKeyPath is the default location for the Ed25519 preset signing public key.
+const DefaultPresetPubKeyPath = "/etc/myelin/preset-signing-pub.pem"
 
 // SignatureVerifyOptions configures fail-closed detached Ed25519 preset verification.
 type SignatureVerifyOptions struct {
@@ -87,6 +92,42 @@ func LoadPresetVerified(opts SignatureVerifyOptions) (*InstallPreset, error) {
 		return nil, err
 	}
 	return LoadPreset(opts.PresetPath)
+}
+
+// LoadPresetsFromDirVerified discovers all *.yaml / *.yml presets under dir,
+// verifying each with LoadPresetVerified before returning them sorted.
+func LoadPresetsFromDirVerified(dir string, opts SignatureVerifyOptions) ([]*InstallPreset, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var out []*InstallPreset
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		ext := strings.ToLower(filepath.Ext(e.Name()))
+		if ext != ".yaml" && ext != ".yml" {
+			continue
+		}
+		itemOpts := opts
+		itemOpts.PresetPath = filepath.Join(dir, e.Name())
+		pr, err := LoadPresetVerified(itemOpts)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, pr)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Metadata.Default != out[j].Metadata.Default {
+			return out[i].Metadata.Default
+		}
+		return out[i].Metadata.ID < out[j].Metadata.ID
+	})
+	return out, nil
 }
 
 func decodeMaybeBase64(raw []byte) []byte {
