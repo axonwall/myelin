@@ -43,14 +43,26 @@ func RunLiveInit(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("load bundled manifest: %w", err)
 	}
-	presets, err := preset.LoadPresetsFromDir(filepath.Join(seedDir, "presets"))
-	if err != nil {
-		fmt.Printf("[MYELIN] Warning: failed loading presets: %v\n", err)
-	}
 
 	cmdline := readCmdline()
 	autoPreset := extractArg(cmdline, "myelin.autoinstall")
 	targetDisk := extractArg(cmdline, "myelin.disk")
+	pubKey := resolvePresetPubKey(extractArg(cmdline, "myelin.preset_pubkey"))
+	allowUnsignedLab := extractArg(cmdline, "myelin.allow_unsigned_lab") == "1"
+
+	presets, err := loadLiveInitPresets(
+		filepath.Join(seedDir, "presets"),
+		autoPreset != "",
+		pubKey,
+		allowUnsignedLab,
+	)
+	if err != nil {
+		if autoPreset != "" || pubKey != "" {
+			fmt.Fprintf(os.Stderr, "[MYELIN] REFUSED: preset verification failed: %v\n", err)
+			return err
+		}
+		fmt.Printf("[MYELIN] Warning: failed loading presets: %v\n", err)
+	}
 
 	in, out := openConsoleIO()
 	err = tui.RunWizard(ctx, in, out, tui.WizardOptions{
@@ -213,6 +225,29 @@ func extractArg(cmdline, key string) string {
 		}
 	}
 	return ""
+}
+
+func resolvePresetPubKey(cmdlineVal string) string {
+	if v := strings.TrimSpace(cmdlineVal); v != "" {
+		return v
+	}
+	if v := strings.TrimSpace(os.Getenv("MYELIN_PRESET_PUBKEY")); v != "" {
+		return v
+	}
+	if _, err := os.Stat(preset.DefaultPresetPubKeyPath); err == nil {
+		return preset.DefaultPresetPubKeyPath
+	}
+	return ""
+}
+
+func loadLiveInitPresets(dir string, unattended bool, pubKey string, allowUnsignedLab bool) ([]*preset.InstallPreset, error) {
+	if unattended || strings.TrimSpace(pubKey) != "" {
+		return preset.LoadPresetsFromDirVerified(dir, preset.SignatureVerifyOptions{
+			PubKeyPEMPath:    pubKey,
+			AllowUnsignedLab: allowUnsignedLab,
+		})
+	}
+	return preset.LoadPresetsFromDir(dir)
 }
 
 func haltForever() {

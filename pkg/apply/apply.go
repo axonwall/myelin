@@ -73,6 +73,11 @@ func Execute(ctx context.Context, opts Options) error {
 		opts.Runner = ExecRunner{}
 	}
 	emit(opts, 1, "Checking privileges and target safety")
+	if opts.ExecutionPlan != nil && opts.ExecutionPlan.StorageGraph != nil {
+		if err := validateDiskAllowlist(opts.ExecutionPlan.StorageGraph, opts.AllowedDisks); err != nil {
+			return err
+		}
+	}
 	if !opts.DryRun && opts.TargetImage == "" && os.Geteuid() != 0 {
 		return manifest.NewExitError(manifest.ExitRuntimeError, "Error: myelin apply requires root privileges unless --target-image or --dry-run is set")
 	}
